@@ -205,6 +205,14 @@ class TestJob:
                 if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
                     fills[model_id] = value
                     meta.sources[model_id] = source
+            if ok and target is not None and ctx_empty and model_id not in meta.context_fills:
+                # 上下文仍为空：先查 LiteLLM 参数表，再查公开目录（复用同一份缓存）；上游元数据/校准报错已得到的优先
+                context = probe.litellm_context(name)
+                if context is None:
+                    found_ctx = probe.lookup_online_context(name, vendor, self.home)
+                    context = found_ctx[0] if found_ctx else None
+                if isinstance(context, int) and not isinstance(context, bool) and context >= 1:
+                    meta.context_fills[model_id] = context
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("test of %s failed: %s", model_id, redact(exc))
         with self._lock:

@@ -787,8 +787,18 @@ _LIMIT_PATTERNS = (
 _CONTEXT_LIMIT = re.compile(r"exceed(?:s|ed)?\s+(?:the\s+)?context\s+(?:limit|length|window)[^0-9]{0,10}\d+\s*\+\s*\d+\s*>\s*" + _NUM)
 
 
+# 常见 OpenAI 风格的上下文上限写法（数字为第 1 个分组）：
+#   “This model's maximum context length is 131072 tokens. However, you requested ...”
+#   “... has a context length of 8192 tokens”、“context window is 32768”
+_CONTEXT_PHRASES = (
+    re.compile(r"maximum\s+(?:input\s+)?context\s+(?:length|window|size)\s*(?:is|of|:|=)?\s*" + _NUM),
+    re.compile(r"context\s+(?:length|window|size)\s*(?:of|is|:|=)\s*" + _NUM),
+)
+
+
 def parse_context_limit(text: str) -> int | None:
-    """从 “exceed context limit: a + b > N” 形式的报错里取上下文上限 N；其他写法返回 ``None``。
+    """从上游报错里取上下文上限 N：“exceed context limit: a + b > N”，以及 OpenAI 风格的
+    “maximum context length is N tokens” / “context length of N” / “context window is N”；其他写法返回 ``None``。
 
     只用来在“上下文”字段为空时回填，绝不当作最大输出。
 
@@ -800,9 +810,17 @@ def parse_context_limit(text: str) -> int | None:
     """
     if not isinstance(text, str) or not text:
         return None
-    match = _CONTEXT_LIMIT.search(re.sub(r"(?<=\d),(?=\d{3}\b)", "", text.lower()))
+    lowered = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text.lower())
+    match = _CONTEXT_LIMIT.search(lowered)
     value = int(match.group(1)) if match else 0
-    return value if _LIMIT_MIN <= value <= _LIMIT_MAX else None
+    if _LIMIT_MIN <= value <= _LIMIT_MAX:
+        return value
+    for pattern in _CONTEXT_PHRASES:
+        for found in pattern.finditer(lowered):
+            value = int(found.group(1))
+            if _LIMIT_MIN <= value <= _LIMIT_MAX:
+                return value
+    return None
 
 
 def parse_max_output_limit(text: str, sent: int = CALIBRATE_MAX_TOKENS) -> int | None:
@@ -934,6 +952,28 @@ def litellm_max_output(model_name: str, table: dict | None = None) -> int | None
     Returns:
         最大输出上限（正整数）；查不到 ``None``。
     """
+    return _litellm_lookup(model_name, ("max_output_tokens", "max_tokens"), table)
+
+
+def litellm_context(model_name: str, table: dict | None = None) -> int | None:
+    """按模型名到 LiteLLM 参数表查上下文上限 ``max_input_tokens``；查不到返回 ``None``。
+
+    只认 ``max_input_tokens``：LiteLLM 参数表（``model_prices_and_context_window.json``）的
+    ``sample_spec`` 里只定义 ``max_input_tokens``（“max input tokens”）与 ``max_output_tokens``；``max_tokens`` 是历史字段，
+    优先指输出上限，含义不明确，不当作上下文。匹配规则同 :func:`litellm_max_output`（保守，多键数值不一致视为查不到）。
+
+    Args:
+        model_name: 上游真实模型名。
+        table: 参数表（测试注入）；缺省用 :func:`_model_cost_table`。
+
+    Returns:
+        上下文上限（正整数）；查不到 ``None``。
+    """
+    return _litellm_lookup(model_name, ("max_input_tokens",), table)
+
+
+def _litellm_lookup(model_name: str, keys: tuple, table: dict | None) -> int | None:
+    """:func:`litellm_max_output` / :func:`litellm_context` 共用的保守匹配：按 ``keys`` 顺序取第一个正整数字段。"""
     table = _model_cost_table() if table is None else table
     wanted = (model_name or "").strip().lower()
     if not wanted:
@@ -942,7 +982,7 @@ def litellm_max_output(model_name: str, table: dict | None = None) -> int | None
     def value_of(entry: object) -> int | None:
         if not isinstance(entry, dict):
             return None
-        for key in ("max_output_tokens", "max_tokens"):
+        for key in keys:
             number = entry.get(key)
             if type(number) is int and number >= 1:
                 return number
@@ -1018,7 +1058,7 @@ def _positive_int(value: object) -> int | None:
 
 
 def _rows_models_dev(doc: object) -> list[list]:
-    """models.dev 的 ``<厂商>.models[<键>].limit.output`` 抽成 ``[厂商 id, 模型键, 最大输出]``。"""
+    """models.dev 的 ``<厂商>.models[<键>].limit.output`` / ``limit.context`` 抽成 ``[厂商 id, 模型键, 最大输出, 上下文]``（缺的为 ``None``）。"""
     rows: list[list] = []
     if not isinstance(doc, dict):
         return rows
@@ -1029,13 +1069,15 @@ def _rows_models_dev(doc: object) -> list[list]:
         for key, model in models.items():
             limit = model.get("limit") if isinstance(model, dict) else None
             out = _positive_int(limit.get("output")) if isinstance(limit, dict) else None
-            if out:
-                rows.append([str(vendor), str(key), out])
+            ctx = _positive_int(limit.get("context")) if isinstance(limit, dict) else None
+            if out or ctx:
+                rows.append([str(vendor), str(key), out, ctx])
     return rows
 
 
 def _rows_openrouter(doc: object) -> list[list]:
-    """OpenRouter 的 ``data[i].id`` 与 ``data[i].top_provider.max_completion_tokens`` 抽成 ``[厂商前缀, 模型键, 最大输出]``。"""
+    """OpenRouter 的 ``data[i].id``、``top_provider.max_completion_tokens``、``context_length``（缺则 ``top_provider.context_length``）
+    抽成 ``[厂商前缀, 模型键, 最大输出, 上下文]``（缺的为 ``None``）。"""
     rows: list[list] = []
     items = doc.get("data") if isinstance(doc, dict) else None
     for item in items if isinstance(items, list) else []:
@@ -1043,9 +1085,10 @@ def _rows_openrouter(doc: object) -> list[list]:
             continue
         top = item.get("top_provider")
         out = _positive_int(top.get("max_completion_tokens")) if isinstance(top, dict) else None
-        if out:
+        ctx = _positive_int(item.get("context_length")) or (_positive_int(top.get("context_length")) if isinstance(top, dict) else None)
+        if out or ctx:
             vendor, _, rest = item["id"].partition("/")
-            rows.append([vendor, rest or item["id"], out])
+            rows.append([vendor, rest or item["id"], out, ctx])
     return rows
 
 
@@ -1101,10 +1144,17 @@ def _strip_prefix(name: str) -> str:
     return name.split(":", 1)[1] if ":" in name else name
 
 
-def _lookup_rows(rows: list[list], wanted: str, vendor_hints: list[str]) -> int | None:
-    """在一个目录的行里按规范化名字匹配最大输出：厂商命中的优先；剩下的数值必须唯一，否则不取值。"""
+def _lookup_rows(rows: list[list], wanted: str, vendor_hints: list[str], index: int = 2) -> int | None:
+    """在一个目录的行里按规范化名字匹配数值（``index`` 2 为最大输出，3 为上下文）：厂商命中的优先；剩下的数值必须唯一，否则不取值。
+
+    旧版缓存文件里的行只有 3 项（没有上下文），取 3 号位时视为没有值。
+    """
     hits = []
-    for vendor, key, out in rows:
+    for row in rows:
+        vendor, key = row[0], row[1]
+        out = row[index] if len(row) > index else None
+        if not out:
+            continue
         if ":" in key.rsplit("/", 1)[-1]:   # OpenRouter 的 ":free" 之类变体不参与（上限常与正式版不同，会造成歧义）
             continue
         tail = key.rsplit("/", 1)[-1].split("@", 1)[0]
@@ -1120,7 +1170,18 @@ def _lookup_rows(rows: list[list], wanted: str, vendor_hints: list[str]) -> int 
     return values.pop() if len(values) == 1 else None
 
 
-def lookup_online(model_name: str, vendor: str | None = None, home=None) -> tuple[int, str] | None:
+def lookup_online_context(model_name: str, vendor: str | None = None, home=None) -> tuple[int, str] | None:
+    """联网查公开模型目录里该模型的上下文上限（models.dev 的 ``limit.context``、OpenRouter 的 ``context_length``）。
+
+    匹配规则与缓存同 :func:`lookup_online`（复用同一份目录缓存，不多发请求）。
+
+    Returns:
+        ``(上下文上限, 来源键)``；查不到、不唯一、下载失败均为 ``None``（从不抛异常）。
+    """
+    return lookup_online(model_name, vendor, home, index=3)
+
+
+def lookup_online(model_name: str, vendor: str | None = None, home=None, index: int = 2) -> tuple[int, str] | None:
     """联网查公开模型目录里该模型的最大输出（先 models.dev，后 OpenRouter；前者有值就停）。
 
     匹配：先去掉 ``cn:`` 之类前缀，统一小写、去掉空白与下划线；与目录里的模型键整串或 “/” 之后的部分相等才算命中。
@@ -1130,6 +1191,7 @@ def lookup_online(model_name: str, vendor: str | None = None, home=None) -> tupl
         model_name: 上游真实模型名。
         vendor: 厂商/供应商名提示（可为空）。
         home: 数据目录（缓存放在其 ``run/`` 下）。
+        index: 取行里的哪一项：2 最大输出（默认）、3 上下文（见 :func:`lookup_online_context`）。
 
     Returns:
         ``(最大输出, 来源键 "models.dev"|"openrouter")``；查不到、不唯一、下载失败均为 ``None``（从不抛异常）。
@@ -1141,7 +1203,7 @@ def lookup_online(model_name: str, vendor: str | None = None, home=None) -> tupl
             return None
         hints = [h for h in (_norm_name(vendor or ""), _norm_name(name.rsplit("/", 1)[0]) if "/" in name else "") if h]
         for source, url in catalog_urls().items():
-            value = _lookup_rows(_catalog_rows(source, url, home), wanted, hints)
+            value = _lookup_rows(_catalog_rows(source, url, home), wanted, hints, index)
             if value:
                 return value, source
     except Exception:  # noqa: BLE001 - 联网查询永远是尽力而为
