@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# unione - UniOne 本地大模型网关的命令行控制入口（bash 薄壳）
+#
+#
+# 只做三件事：解开软链找到仓库、设好 PYTHONPATH、用 Python 解释器执行 unione_core.cli。
+# 全部子命令、帮助与退出码都在 lib/unione_core/cli.py（无参数或 -h 输出标准帮助）。
+# 兼容 macOS 与 Ubuntu 的 bash；路径一律用 $HOME，不写死绝对路径。
+#
+# 环境变量:
+#   UNIONE_HOME    数据目录，默认 $HOME/.unione
+#   UNIONE_PYTHON  Python 解释器，默认取 PATH 中的 python3
+#   NO_COLOR       非空时不输出颜色
+#   UNIONE_NO_APP  非空时跳过菜单栏应用相关动作（测试用）
+
+set -uo pipefail
+
+resolve_self() {
+    # 逐层解开软链，返回脚本真实所在目录（兼容 macOS / Linux）
+    local src="$1"
+    while [ -L "$src" ]; do
+        local dir
+        dir="$(cd -P "$(dirname "$src")" && pwd)"
+        src="$(readlink "$src")"
+        case "$src" in
+            /*) ;;
+            *) src="$dir/$src" ;;
+        esac
+    done
+    cd -P "$(dirname "$src")" && pwd
+}
+
+SELF_DIR="$(resolve_self "${BASH_SOURCE[0]}")"
+SVC_HOME="$(cd "$SELF_DIR/.." && pwd)"
+PYTHON="${UNIONE_PYTHON:-$(command -v python3 || true)}"
+
+if [ -z "$PYTHON" ] || [ ! -x "$PYTHON" ]; then
+    printf '错误：找不到 Python 解释器 %s（需要 Python 3.11+，可用 UNIONE_PYTHON 指定）\n' "${PYTHON:-python3}" >&2
+    exit 1
+fi
+
+if ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+    printf '错误：Python 解释器 %s 版本过低，需要 Python 3.11 及以上（可用 UNIONE_PYTHON 指定）\n' "$PYTHON" >&2
+    exit 1
+fi
+
+export PYTHONPATH="$SVC_HOME/lib${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONIOENCODING="utf-8"
+export PYTHONDONTWRITEBYTECODE=1
+# 禁止当前目录进入模块搜索路径，防止同名模块劫持
+export PYTHONSAFEPATH=1
+exec "$PYTHON" -m unione_core.cli "$@"

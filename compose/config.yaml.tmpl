@@ -1,0 +1,26 @@
+model_list: []
+
+router_settings:
+  routing_strategy: simple-shuffle
+  enable_pre_call_checks: true
+  num_retries: 2
+  timeout: 600
+  disable_cooldowns: true
+  enable_weighted_failover: true
+  # 鉴权类失败（401/403）重试同一个部署没有意义，只会白白多发请求。
+  # LiteLLM 源码核对（litellm/types/router.py ``RetryPolicy.AuthenticationErrorRetries``；
+  # litellm/litellm_core_utils/get_retry_from_policy.py 按异常类型取重试次数，AuthenticationError -> 该字段）。
+  # 本机 1.112.0 实测（本地桩，两个部署 order=1 返回 401、order=2 正常，num_retries=2）：不设该项时第一个部署被打 3 次才改投第二个；
+  # 设为 0 后第一个部署只打 1 次就改投第二个，请求仍成功，改投不受影响。其余错误类型的重试次数不变（仍取 num_retries）。
+  retry_policy:
+    AuthenticationErrorRetries: 0
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  store_model_in_db: true
+
+litellm_settings:
+  drop_params: true
+  expose_router_debug_in_errors: false
+  include_litellm_headers: false
+  callbacks: custom_callbacks.proxy_handler_instance

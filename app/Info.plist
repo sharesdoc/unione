@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- （LSUIElement、ATS 本地网络例外、unione:// scheme）。
+     @REPO_ROOT@ / @VERSION@ 由 app/build.sh 构建时替换。 -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>local.unione.app</string>
+  <key>CFBundleName</key><string>UniOne</string>
+  <key>CFBundleDisplayName</key><string>UniOne</string>
+  <key>CFBundleExecutable</key><string>UniOne</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>UniOne</string>
+    <key>CFBundleURLSchemes</key><array><string>unione</string></array>
+  </dict></array>
+  <key>UniOneRepoRoot</key><string>@REPO_ROOT@</string>
+</dict>
+</plist>

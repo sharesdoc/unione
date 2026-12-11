@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+#===============================================================================
+# install —— UniOne 试用安装脚本
+#
+# 职责：只管 装/卸/重装/查。日常启停交给同目录的 ./run-unione。
+#
+# 试用安装的边界（与正式的 `unione install` 区别）：
+#   * 数据放在独立试用目录（默认 $HOME/.unione-trial），不用正式的 $HOME/.unione；
+#   * 全程设置 UNIONE_NO_APP=1：不复制应用到 ~/Applications、不写登录项、不设开机自启；
+#   * 调用 unione install 时标准输入接 /dev/null（无终端），旧 4000 网关迁移只打印说明，
+#     不停旧网关、不改 Claude Code 配置；
+#   * 菜单栏应用只编译到项目 dist/，由 ./run-unione 直接从 dist 启动。
+#
+# 用法：
+#   ./install [-h] [-bciIrRuUs] [-d 目录] [-e 环境] [-f]
+#
+# 动作（可连写，按字符出现顺序执行）：
+#   -b   编译菜单栏应用到 dist/（app/build.sh）
+#   -c   清除编译输出 dist/
+#   -i   在试用数据目录拉起网关容器并首次扫描模型配置
+#   -I   同 -i（本项目没有额外第三方依赖）
+#   -r   重装：-u 后 -i（保留试用数据）
+#   -R   全部重装：-U 后 -I（需输入 yes 确认）
+#   -u   卸载试用网关容器，保留试用数据
+#   -U   卸载试用网关容器并删除整个试用数据目录（需输入 yes 确认）
+#   -s   显示安装状态
+#
+# 修饰：
+#   -d 目录   试用数据目录（忽略 -e 的路径规则）
+#   -e 环境 loc|dev|tst|pro，默认 loc；只决定默认试用数据目录（loc 为 $HOME/.unione-trial，其余为 $HOME/.unione-trial-<环境>）
+#   -f        跳过所有确认
+#   -h        显示本帮助
+#
+# 示例：
+#   ./install -bi          编译菜单栏应用并拉起试用网关
+#   ./install -s           查看试用安装状态
+#   ./install -U           拆掉试用版（正式安装前必须执行，避免 4321 端口冲突）
+#
+# 退出码：0 成功；1 执行失败；2 参数错误。
+# 兼容：macOS bash 3.2 / Linux bash（菜单栏应用编译仅 macOS）。
+#===============================================================================
+set -Euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$SCRIPT_DIR"
+STATE_FILE="$PROJECT_ROOT/.install.cfg"
+LOG_DIR="$PROJECT_ROOT/log"
+LOG_FILE="$LOG_DIR/install.log"
+
+#--- 默认值，可被 build-configuration 覆盖 --------------------------------------
+NAME="unione"
+DEFAULT_PROFILE="loc"
+UNIONE_PYTHON="${UNIONE_PYTHON:-$(command -v python3 || true)}"
+BUILD_OUTPUT_DIR="dist"
+# shellcheck disable=SC1091
+[ -f "$PROJECT_ROOT/build-configuration" ] && . "$PROJECT_ROOT/build-configuration"
+
+#--- 输出（非终端时关闭颜色）----------------------------------------------------
+if [ -t 1 ]; then C_G=$'\033[32m'; C_Y=$'\033[33m'; C_R=$'\033[31m'; C_0=$'\033[0m'
+else C_G=""; C_Y=""; C_R=""; C_0=""; fi
+
+# 记录一行操作日志（不含密钥）。参数：$* 日志内容。
+log() { mkdir -p "$LOG_DIR"; printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG_FILE"; }
+info() { printf '%s%s%s\n' "$C_G" "$*" "$C_0"; log "INFO $*"; }
+warn() { printf '%s%s%s\n' "$C_Y" "$*" "$C_0" >&2; log "WARN $*"; }
+die()  { printf "%s%s%s\n" "$C_R" "$1" "$C_0" >&2; log "ERROR $1"; exit "${2:-1}"; }
+
+usage() { sed -n '3,/^#====/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; }
+
+#--- 参数解析 -------------------------------------------------------------------
+ACTIONS=""
+DATA_DIR_ARG=""
+PROFILE=""
+FORCE=0
+
+# 校验取值选项的参数存在且不是另一个选项。参数：$1 选项名，$2 取值。
+need_value() { if [ -z "${2:-}" ] || [ "${2#-}" != "$2" ]; then die "选项 $1 缺少取值" 2; fi; }
+
+[ $# -eq 0 ] && { usage; exit 0; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help|help) usage; exit 0 ;;
+    -d) need_value "$1" "${2:-}"; DATA_DIR_ARG="$2"; shift 2; continue ;;
+    -e) need_value "$1" "${2:-}"; PROFILE="$2"; shift 2; continue ;;
+    -*)
+      cluster="${1#-}"
+      [ -n "$cluster" ] || die "未知选项：$1" 2
+      while [ -n "$cluster" ]; do
+        ch="${cluster:0:1}"; cluster="${cluster:1}"
+        case "$ch" in
+          b|c|i|I|r|R|u|U|s) ACTIONS="$ACTIONS$ch" ;;
+          f) FORCE=1 ;;
+          *) die "未知选项：-${ch}（-h 查看帮助）" 2 ;;
+        esac
+      done
+      shift ;;
+    *) die "未知参数：$1（-h 查看帮助）" 2 ;;
+  esac
+done
+[ -n "$ACTIONS" ] || die "未指定动作（-h 查看帮助）" 2
+
+case "${PROFILE:-$DEFAULT_PROFILE}" in
+  loc|dev|tst|pro) ;;
+  *) die "环境只能是 loc、dev、tst、pro：$PROFILE" 2 ;;
+esac
+
+#--- 试用数据目录：-d > -e > 上次记录 > 默认 -----------------------------------
+saved_dir=""
+[ -f "$STATE_FILE" ] && saved_dir="$(sed -n 's/^DATA_DIR=//p' "$STATE_FILE" | tail -n 1)"
+if [ -n "$DATA_DIR_ARG" ]; then
+  case "$DATA_DIR_ARG" in /*) DATA_DIR="$DATA_DIR_ARG" ;; *) DATA_DIR="$PWD/$DATA_DIR_ARG" ;; esac
+elif [ -n "$PROFILE" ]; then
+  if [ "$PROFILE" = "$DEFAULT_PROFILE" ]; then DATA_DIR="$HOME/.$NAME-trial"; else DATA_DIR="$HOME/.$NAME-trial-$PROFILE"; fi
+elif [ -n "$saved_dir" ]; then
+  DATA_DIR="$saved_dir"
+else
+  DATA_DIR="$HOME/.$NAME-trial"
+fi
+# 防误用：试用目录不得等于正式数据目录或 $HOME
+[ "$DATA_DIR" = "$HOME/.unione" ] && die "试用数据目录不能是正式目录 $HOME/.unione" 2
+[ "$DATA_DIR" = "$HOME" ] || [ "$DATA_DIR" = "/" ] && die "试用数据目录不能是 $DATA_DIR" 2
+
+export UNIONE_HOME="$DATA_DIR" UNIONE_NO_APP=1 UNIONE_PYTHON
+UNIONE_BIN="$PROJECT_ROOT/bin/unione"
+DIST_APP="$PROJECT_ROOT/$BUILD_OUTPUT_DIR/UniOne.app"
+
+# 写入安装状态（供 run-unione 读取试用数据目录）。
+save_state() {
+  {
+    echo "# 由 ./install 写入，记录试用安装状态（不入库）"
+    echo "DATA_DIR=$DATA_DIR"
+    echo "INSTALLED=$1"
+    echo "UPDATED=$(date '+%Y-%m-%d %H:%M:%S')"
+  } > "$STATE_FILE"
+}
+
+# 询问确认。参数：$1 提示，$2 为 strong 时需输入 yes。返回 0 表示同意。
+confirm() {
+  [ "$FORCE" = 1 ] && return 0
+  [ -t 0 ] || die "需要确认但当前没有终端，可加 -f 跳过确认"
+  local ans
+  if [ "${2:-}" = strong ]; then
+    printf '%s 输入 yes 继续：' "$1"; read -r ans; [ "$ans" = yes ]
+  else
+    printf '%s [y/N] ' "$1"; read -r ans; [ "$ans" = y ] || [ "$ans" = Y ]
+  fi
+}
+
+# 删除目录前做安全校验：非空、非根、非 $HOME、非正式数据目录。参数：$1 目录。
+safe_rm() {
+  local target="$1"
+  case "$target" in ""|/|"$HOME"|"$HOME/"|"$HOME/.unione"|"$PROJECT_ROOT") die "拒绝删除：$target" ;; esac
+  [ -e "$target" ] && rm -rf -- "$target"
+  return 0
+}
+
+# 检查运行依赖：Python 解释器与必需库、Docker。
+check_runtime() {
+  [ -n "$UNIONE_PYTHON" ] && [ -x "$UNIONE_PYTHON" ] || die "找不到 Python 解释器：${UNIONE_PYTHON:-python3}（需要 Python 3.11+，可用 UNIONE_PYTHON 指定）"
+  "$UNIONE_PYTHON" -c 'import fastapi, uvicorn' 2>/dev/null \
+    || die "Python 缺少 fastapi/uvicorn，安装说明见 https://fastapi.tiangolo.com/#installation"
+  command -v docker >/dev/null 2>&1 || die "未找到 docker，安装说明见 https://docs.docker.com/get-docker/"
+  docker info >/dev/null 2>&1 || die "Docker 未运行，请先启动 Docker Desktop"
+}
+
+#--- 动作 -----------------------------------------------------------------------
+do_build() {
+  [ "$(uname -s)" = Darwin ] || { warn "非 macOS，跳过菜单栏应用编译"; return 0; }
+  command -v swiftc >/dev/null 2>&1 \
+    || die "未找到 swiftc，安装说明见 https://developer.apple.com/xcode/resources/"
+  info "编译菜单栏应用到 $BUILD_OUTPUT_DIR/ ..."
+  bash "$PROJECT_ROOT/app/build.sh" -o "$PROJECT_ROOT/$BUILD_OUTPUT_DIR" || die "菜单栏应用编译失败"
+  info "编译完成：$DIST_APP"
+}
+
+do_clean() {
+  info "清除编译输出 $BUILD_OUTPUT_DIR/"
+  safe_rm "$PROJECT_ROOT/$BUILD_OUTPUT_DIR"
+}
+
+# 安装前清理端口占用（用户要求“安装时被占用就结束占用者”）。
+# - 本数据目录自己的网关容器占用：不处理，安装会直接复用；
+# - 其他 Docker 容器发布了该端口：确认后 docker stop 该容器（绝不结束 Docker Desktop 进程本身）；
+# - 普通进程占用：确认后先 TERM，3 秒后仍在则 KILL。
+free_port() {
+  local info port own others pids p name
+  info="$(PYTHONPATH="$PROJECT_ROOT/lib" "$UNIONE_PYTHON" -c '
+import sys
+from pathlib import Path
+from unione_core import gateway as gw, lifecycle
+g = Path(sys.argv[1]).absolute() / "gateway"
+port = gw.configured_port(g)
+print(port)
+print(1 if lifecycle.own_gateway_holds_port(g, port) else 0)
+' "$DATA_DIR")" || { warn "无法检查端口占用，交给安装步骤处理"; return 0; }
+  port="$(printf '%s\n' "$info" | sed -n 1p)"
+  own="$(printf '%s\n' "$info" | sed -n 2p)"
+  [ "$own" = 1 ] && { info "端口 $port 由本试用网关占用，将直接复用"; return 0; }
+  # 其他 Docker 容器
+  others="$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null || true)"
+  if [ -n "$others" ]; then
+    warn "端口 $port 被以下 Docker 容器占用：$(echo $others)"
+    confirm "停止这些容器以释放端口" || die "端口 $port 被占用，已取消安装"
+    for name in $others; do docker stop "$name" >/dev/null && info "已停止容器 ${name}"; done
+    return 0
+  fi
+  # 普通进程（排除 Docker 后台进程）
+  pids="$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | sort -u || true)"
+  [ -n "$pids" ] || return 0
+  for p in $pids; do
+    name="$(ps -o comm= -p "$p" 2>/dev/null | sed 's#.*/##')"
+    case "$name" in *docker*|*vpnkit*|*Docker*)
+      die "端口 $port 由 Docker 占用但找不到对应容器，请手动检查（不会结束 Docker）" ;;
+    esac
+    warn "端口 $port 被进程 ${name}(${p}) 占用"
+    confirm "结束进程 ${name}(${p})" || die "端口 $port 被占用，已取消安装"
+    kill "$p" 2>/dev/null || true
+    sleep 3
+    kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null || true
+    info "已结束进程 ${name}(${p})"
+  done
+}
+
+do_install() {
+  check_runtime
+  mkdir -p "$DATA_DIR"
+  free_port
+  info "试用安装：数据目录 ${DATA_DIR}（不装应用、不设开机自启、不迁移旧网关）"
+  # 标准输入接 /dev/null：迁移钩子检测到无终端，只打印手工步骤，不做任何改动
+  "$UNIONE_BIN" install < /dev/null || die "试用安装失败，详情见上方输出"
+  save_state 1
+  info "试用网关已就绪。启动菜单栏应用：./run-unione start"
+}
+
+do_uninstall() {
+  if [ -d "$DATA_DIR" ]; then
+    info "卸载试用网关容器（保留数据 ${DATA_DIR}）"
+    # 停掉从 dist 启动的菜单栏应用，避免它继续看护控制服务
+    pkill -f "$DIST_APP/Contents/MacOS/UniOne" 2>/dev/null || true
+    # 无终端时 unione uninstall 不询问、保留数据
+    "$UNIONE_BIN" uninstall < /dev/null || warn "卸载容器未完全成功，详情见上方输出"
+  else
+    warn "试用数据目录不存在，跳过卸载容器：$DATA_DIR"
+  fi
+  save_state 0
+}
+
+do_uninstall_all() {
+  do_uninstall
+  info "删除试用数据目录 $DATA_DIR"
+  safe_rm "$DATA_DIR"
+  rm -f "$STATE_FILE"
+}
+
+do_status() {
+  echo "试用数据目录：$DATA_DIR $( [ -d "$DATA_DIR" ] && echo '（存在）' || echo '（不存在）' )"
+  echo "菜单栏应用：  $( [ -d "$DIST_APP" ] && echo "已编译 $DIST_APP" || echo '未编译（./install -b）' )"
+  if pgrep -f "$DIST_APP/Contents/MacOS/UniOne" >/dev/null 2>&1; then
+    echo "菜单栏应用进程：运行中"
+  else
+    echo "菜单栏应用进程：未运行"
+  fi
+  [ -d "$DATA_DIR" ] && { echo "网关状态："; "$UNIONE_BIN" status || true; }
+  return 0
+}
+
+#--- 按字符顺序执行 -------------------------------------------------------------
+log "RUN actions=$ACTIONS data=$DATA_DIR"
+i=0
+while [ $i -lt ${#ACTIONS} ]; do
+  a="${ACTIONS:$i:1}"; i=$((i + 1))
+  case "$a" in
+    b) do_build ;;
+    c) do_clean ;;
+    i|I) do_install ;;
+    r) confirm "将卸载并重装试用网关（保留数据）" || die "已取消"; do_uninstall; do_install ;;
+    R) confirm "将删除试用数据目录 $DATA_DIR 并全部重装" strong || die "已取消"; do_uninstall_all; do_install ;;
+    u) confirm "将卸载试用网关容器（保留数据）" || die "已取消"; do_uninstall ;;
+    U) confirm "将卸载试用网关并删除试用数据目录 $DATA_DIR" strong || die "已取消"; do_uninstall_all ;;
+    s) do_status ;;
+  esac
+done

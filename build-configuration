@@ -1,0 +1,14 @@
+# build-configuration —— ./install 与 ./run-unione 的默认配置（可入库，不含密钥）
+# 修改后对下一次执行生效；命令行 -d / -e 优先于这里的值。
+
+# 系统名，决定默认试用数据目录 $HOME/.<系统名>-trial
+NAME="unione"
+
+# 默认环境层级（loc|dev|tst|pro）；loc 用 $HOME/.<系统名>-trial，其余加 -<环境> 后缀
+DEFAULT_PROFILE="loc"
+
+# 运行控制服务与命令行使用的 Python 解释器，默认取 PATH 中的 python3（需 3.11+）
+UNIONE_PYTHON="${UNIONE_PYTHON:-$(command -v python3 || true)}"
+
+# 菜单栏应用编译输出目录（相对项目根，已被 .gitignore 忽略）
+BUILD_OUTPUT_DIR="dist"

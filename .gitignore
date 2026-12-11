@@ -1,0 +1,33 @@
+# 运行时生成，含密钥，绝不入库
+.env
+.env.*
+!.env.example
+ctx-override
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# 日志与临时产物
+*.log
+*.jsonl
+logs/
+secrets.json
+*.tmp
+*.bak
+*.bak-*
+*.swp
+
+# 编辑器与系统
+.DS_Store
+.vscode/
+.idea/
+
+# 构建产物
+target/
+dist/
+
+# ./install 试用安装的运行状态与日志
+.install.cfg
+log/
+run-unione
