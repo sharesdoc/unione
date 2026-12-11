@@ -12,6 +12,9 @@ POST 启动立即返回 202，GET 轮询进度，POST 取消；与 :mod:`unione_
 
 from __future__ import annotations
 
+from unione_core import i18n
+from unione_core.i18n import t
+
 import logging
 import threading
 import time
@@ -72,31 +75,39 @@ class MeasureJob:
         config, secret_doc = store._read_pair(self.home)
         model = next((m for m in config["models"] if m["id"] == model_id), None)
         if model is None:
-            raise MeasureRefused("大模型不存在")
+            raise MeasureRefused(t("大模型不存在"))
         if (model.get("params") or {}).get("max_output_tokens") is not None:
-            raise MeasureRefused("最大输出已有值，无需测量（也不会覆盖已有值）")
+            raise MeasureRefused(t("最大输出已有值，无需测量（也不会覆盖已有值）"))
         if (health.read(self.home).get("models", {}).get(model_id) or {}).get("state") != health.AVAILABLE:
-            raise MeasureRefused("该模型当前不可用，请先点“测试”确认可用")
+            raise MeasureRefused(t("该模型当前不可用，请先点“测试”确认可用"))
         provider = next(p for p in config["providers"] if p["id"] == model["provider_id"])
         entry = (secret_doc.get("providers") or {}).get(provider["id"])
         if not isinstance(entry, dict) or "api_key" not in entry:
-            raise MeasureRefused("该供应商没有保存密钥")
+            raise MeasureRefused(t("该供应商没有保存密钥"))
         protocol = provider["protocol"]   # 与“测试”探测、网关同一协议与地址（供应商级）
         with self._lock:
             if self._state.get("state") == "running":
-                raise MeasureBusy("已有深度测量在进行")
+                raise MeasureBusy(t("已有深度测量在进行"))
             handle = probe.MeasureHandle()
             job = uuid.uuid4().hex[:12]
             self._handle = handle
             self._state = {"state": "running", "job": job, "model_id": model_id, "model_name": model["name"],
                            "started": time.time(), "protocol": protocol}
-        threading.Thread(target=self._run, args=(job, model, provider, protocol, entry["api_key"], handle),
+        threading.Thread(target=self._run, args=(job, model, provider, protocol, entry["api_key"], handle, i18n.current()),
                          name="unione-ctl-measure", daemon=True).start()
         return self.status()
 
     # ------------------------------------------------------------------ 线程体
-    def _run(self, job: str, model: dict, provider: dict, protocol: str, api_key: str, handle: probe.MeasureHandle) -> None:
-        """线程体：计时器到点即中止；跑完判定、回填、记结果。任何异常都不外抛。"""
+    def _run(self, job: str, model: dict, provider: dict, protocol: str, api_key: str, handle: probe.MeasureHandle,
+             lang: str | None = None) -> None:
+        """线程体：计时器到点即中止；跑完判定、回填、记结果。任何异常都不外抛。
+
+        ``lang`` 是启动测量那次请求的语言；结果文案（``message``）在该语言下渲染后存入状态。
+        """
+        with i18n.use(lang):
+            self._run_inner(job, model, provider, protocol, api_key, handle)
+
+    def _run_inner(self, job: str, model: dict, provider: dict, protocol: str, api_key: str, handle: probe.MeasureHandle) -> None:
         timer = threading.Timer(self._max, handle.abort, args=("timeout",))
         timer.daemon = True
         timer.start()
@@ -105,7 +116,7 @@ class MeasureJob:
                                   auth_style=provider.get("auth_style"))
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("measure of %s failed: %s", model["id"], redact(exc))
-            result = probe.MeasureResult("error", None, None, "测量异常中断")
+            result = probe.MeasureResult("error", None, None, t("测量异常中断"))
         finally:
             timer.cancel()
         filled, message = False, result.message
@@ -115,7 +126,7 @@ class MeasureJob:
             except Exception as exc:  # noqa: BLE001
                 LOGGER.warning("measure cannot save max output: %s", redact(exc))
             if not filled:
-                message = "最大输出已被手工填写，未覆盖"
+                message = t("最大输出已被手工填写，未覆盖")
         if filled:
             self._notify()
         with self._lock:

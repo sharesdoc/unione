@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from unione_core.i18n import t
+
 import logging
 from typing import Optional
 
@@ -69,7 +71,7 @@ def put_policy(request: Request, payload: Optional[dict] = Body(default=None), c
     ops.check_unknown(body, {"mode"})
     mode = body.get("mode")
     if mode not in ("sequential", "random"):
-        raise invalid("mode 必须是 sequential 或 random", "mode")
+        raise invalid(t("mode 必须是 sequential 或 random"), "mode")
     config = ctx.check_revision(expected)
     if config["policy"]["mode"] == mode:
         return {"revision": config["revision"], "sync": ctx.syncer.info()}
@@ -88,7 +90,7 @@ def put_members(name: str, request: Request, payload: Optional[dict] = Body(defa
     ops.check_service(name)
     members = body.get("members")
     if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
-        raise invalid("members 必须是大模型 id 的数组", "members")
+        raise invalid(t("members 必须是大模型 id 的数组"), "members")
     config = ctx.check_revision(expected)
     if members == config["routes"][name] and len(set(members)) == len(members):
         return {"members": members, "revision": config["revision"], "sync": ctx.syncer.info()}
@@ -142,7 +144,7 @@ def _core(ctx: Context, func, *args, **kwargs):
         return func(*args, **kwargs)
     except snippets.SnippetLeakError as exc:
         LOGGER.error("snippet self-check refused output")
-        raise internal("配置片段含有不应出现的密钥，已拒绝输出") from exc
+        raise internal(t("配置片段含有不应出现的密钥，已拒绝输出")) from exc
     except Exception as exc:  # noqa: BLE001
         converted = convert(exc)
         if converted.status == 500:
@@ -186,7 +188,7 @@ def put_access_key(payload: Optional[dict] = Body(default=None), ctx: Context = 
     ops.check_unknown(body, {"value"})
     value = body.get("value")
     if not isinstance(value, str):
-        raise invalid("缺少访问密钥 value", "value")
+        raise invalid(t("缺少访问密钥 value"), "value")
     result = _core(ctx, snippets.set_key, value, ctx.home)
     return {"key_masked": result["key_masked"], "updated_at": result["updated_at"]}
 

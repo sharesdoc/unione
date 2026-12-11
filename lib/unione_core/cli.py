@@ -26,6 +26,8 @@
 
 from __future__ import annotations
 
+from .i18n import current, init_from_env, join_list, localize, t
+
 import importlib
 import json
 import os
@@ -55,63 +57,71 @@ DEPRECATED = ("-s", "-c", "--auto", "--ctx", "reset") # 已废弃
 SUBCOMMANDS = ("start", "stop", "restart", "status", "config", "scan", "install", "uninstall", "reinstall",
                "open", "test", "logs", "key", "autostart")
 
-HELP = """\
-NAME
-    unione - UniOne 本地大模型网关的命令行控制入口
+HELP = ("NAME\n    unione - UniOne 本地大模型网关的命令行控制入口\n\nSYNOPSIS\n    unione [-h]\n    unione <命令> [选项]\n\nDESCRIPTION\n    UniOne 把多个供应商的大模型汇聚到四个固定的大模型服务（unione、unione-max、unione-mid、unione-min）。\n    本命令与设置页读写同一份配置和同一份可用状态，不依赖设置页（菜单栏应用）在线。\n    无参数或 -h 输出本帮助。\n\n    命令:\n      start                 启动服务（容器），最长等待 90 秒就绪；并拉起菜单栏应用\n      stop                  停止服务（容器）；并退出菜单栏应用\n      restart               重启服务\n      status                打印运行状态、端口、全局策略，及四个大模型服务下各大模型的可用状态\n      config                交互式配置：查看服务状态、置顶大模型、切换全局策略（需要终端）\n      scan                  按记住的路径扫描 settings.json.* 里的供应商与大模型\n      install               安装容器与菜单栏应用（调用 install-litellm.sh）\n      uninstall             卸载容器与菜单栏应用；有终端时询问是否同时删除数据\n      reinstall             卸载后重装，保留配置与密钥\n      open                  打开设置窗口（仅 macOS，需已安装应用）\n      test                  对所有大模型各探测一次，更新全局可用状态并逐行输出结果\n      logs                  查看请求日志（每次调用一行）\n      key                   显示当前访问密钥（明文）\n      autostart on|off      开启或关闭开机自启（仅 macOS）\n\nOPTIONS\n    -h, --help              显示本帮助；对任意命令都有效\n    logs --container        显示容器输出而不是请求日志（需要 Docker 运行）\n    logs -f                 持续跟随，直到按 Ctrl-C；可与 --container 组合\n    key --new               自动生成新访问密钥并显示（旧密钥立即失效，需要网关就绪）\n    key --set <密钥>        手工设置访问密钥（格式不合法退出码 2，需要网关就绪）\n\n    已废弃: -s、-c、--auto、--ctx 与 reset 不再支持，请使用设置页、unione config 或 unione scan。\n\nENVIRONMENT\n    UNIONE_HOME             数据目录，默认 $HOME/.unione\n    UNIONE_PYTHON           Python 解释器，默认取 PATH 中的 python3\n    NO_COLOR                非空时 status/test 用文字“可用/不可用/未检测”代替彩色标记；输出不是终端时同样\n\nEXIT STATUS\n    0   成功（status：服务运行中；test：全部可用）\n    1   服务未就绪或操作失败（status：服务不在运行中；test：有不可用；Docker 未运行输出“Docker 未运行”）\n    2   参数错误（含未知命令、未知选项与已废弃的旧选项）\n\nEXAMPLES\n    unione status                  查看状态树，服务运行中退出码为 0\n    NO_COLOR=1 unione status       用文字标记输出\n    unione test                    探测全部大模型，有不可用时退出码为 1\n    unione logs -f                 跟随请求日志\n    unione logs --container        查看容器输出\n    unione key --new               换一个新的访问密钥并显示\n    unione autostart off           关闭开机自启\n")
+
+HELP_EN = """NAME
+    unione - command-line control for the UniOne local LLM gateway
 
 SYNOPSIS
     unione [-h]
-    unione <命令> [选项]
+    unione <command> [options]
 
 DESCRIPTION
-    UniOne 把多个供应商的大模型汇聚到四个固定的大模型服务（unione、unione-max、unione-mid、unione-min）。
-    本命令与设置页读写同一份配置和同一份可用状态，不依赖设置页（菜单栏应用）在线。
-    无参数或 -h 输出本帮助。
+    UniOne merges the models of many providers into four fixed model services (unione, unione-max, unione-mid, unione-min).
+    This command reads and writes the same configuration and availability state as the settings page, and does not need
+    the settings page (menu bar app) to be running.
+    With no arguments, or with -h, this help is printed.
 
-    命令:
-      start                 启动服务（容器），最长等待 90 秒就绪；并拉起菜单栏应用
-      stop                  停止服务（容器）；并退出菜单栏应用
-      restart               重启服务
-      status                打印运行状态、端口、全局策略，及四个大模型服务下各大模型的可用状态
-      config                交互式配置：查看服务状态、置顶大模型、切换全局策略（需要终端）
-      scan                  按记住的路径扫描 settings.json.* 里的供应商与大模型
-      install               安装容器与菜单栏应用（调用 install-litellm.sh）
-      uninstall             卸载容器与菜单栏应用；有终端时询问是否同时删除数据
-      reinstall             卸载后重装，保留配置与密钥
-      open                  打开设置窗口（仅 macOS，需已安装应用）
-      test                  对所有大模型各探测一次，更新全局可用状态并逐行输出结果
-      logs                  查看请求日志（每次调用一行）
-      key                   显示当前访问密钥（明文）
-      autostart on|off      开启或关闭开机自启（仅 macOS）
+    Commands:
+      start                 Start the service (containers); waits up to 90 seconds until ready; also launches the menu bar app
+      stop                  Stop the service (containers); also quits the menu bar app
+      restart               Restart the service
+      status                Print run state, port, global policy, and the availability of every model under the four services
+      config                Interactive configuration: view service status, pin a model, switch the global policy (needs a terminal)
+      scan                  Scan the remembered paths for providers and models in settings.json.*
+      install               Install the containers and the menu bar app (runs install-litellm.sh)
+      uninstall             Uninstall the containers and the menu bar app; asks whether to delete data too when a terminal is present
+      reinstall             Uninstall, then install again, keeping configuration and keys
+      open                  Open the settings window (macOS only, requires the app to be installed)
+      test                  Probe every model once, update the global availability state and print one result per line
+      logs                  Show request logs (one line per call)
+      key                   Show the current access key (plain text)
+      autostart on|off      Turn start-at-login on or off (macOS only)
 
 OPTIONS
-    -h, --help              显示本帮助；对任意命令都有效
-    logs --container        显示容器输出而不是请求日志（需要 Docker 运行）
-    logs -f                 持续跟随，直到按 Ctrl-C；可与 --container 组合
-    key --new               自动生成新访问密钥并显示（旧密钥立即失效，需要网关就绪）
-    key --set <密钥>        手工设置访问密钥（格式不合法退出码 2，需要网关就绪）
+    -h, --help              Show this help; works with any command
+    logs --container        Show container output instead of request logs (needs Docker running)
+    logs -f                 Keep following until Ctrl-C; can be combined with --container
+    key --new               Generate and show a new access key (the old key stops working at once; the gateway must be ready)
+    key --set <key>         Set the access key by hand (an invalid format exits with status 2; the gateway must be ready)
 
-    已废弃: -s、-c、--auto、--ctx 与 reset 不再支持，请使用设置页、unione config 或 unione scan。
+    Removed: -s, -c, --auto, --ctx and reset are no longer supported; use the settings page, unione config or unione scan.
 
 ENVIRONMENT
-    UNIONE_HOME             数据目录，默认 $HOME/.unione
-    UNIONE_PYTHON           Python 解释器，默认取 PATH 中的 python3
-    NO_COLOR                非空时 status/test 用文字“可用/不可用/未检测”代替彩色标记；输出不是终端时同样
+    UNIONE_HOME             Data directory, default $HOME/.unione
+    UNIONE_PYTHON           Python interpreter, default python3 from PATH
+    UNIONE_LANG             Force the output language: zh or en (otherwise LC_ALL, LC_MESSAGES, LANG decide; default zh)
+    NO_COLOR                When non-empty, status/test print the words Available/Unavailable/Unchecked instead of colored marks; same when output is not a terminal
 
 EXIT STATUS
-    0   成功（status：服务运行中；test：全部可用）
-    1   服务未就绪或操作失败（status：服务不在运行中；test：有不可用；Docker 未运行输出“Docker 未运行”）
-    2   参数错误（含未知命令、未知选项与已废弃的旧选项）
+    0   Success (status: service running; test: all available)
+    1   Service not ready or operation failed (status: service not running; test: some unavailable; Docker not running prints "Docker is not running")
+    2   Usage error (unknown command, unknown option, or a removed legacy option)
 
 EXAMPLES
-    unione status                  查看状态树，服务运行中退出码为 0
-    NO_COLOR=1 unione status       用文字标记输出
-    unione test                    探测全部大模型，有不可用时退出码为 1
-    unione logs -f                 跟随请求日志
-    unione logs --container        查看容器输出
-    unione key --new               换一个新的访问密钥并显示
-    unione autostart off           关闭开机自启
+    unione status                  Show the status tree; exit status 0 when the service is running
+    NO_COLOR=1 unione status       Print with text marks
+    unione test                    Probe all models; exit status 1 when any is unavailable
+    unione logs -f                 Follow the request log
+    unione logs --container        Show container output
+    unione key --new               Switch to a new access key and show it
+    unione autostart off           Turn start-at-login off
 """
+
+
+def help_text() -> str:
+    """按当前语言返回 ``unione -h`` 帮助正文（中文为默认）。"""
+    return HELP_EN if current() == "en" else HELP
 
 
 # =========================================================================== 基础设施
@@ -213,7 +223,7 @@ def _run(command: list[str], timeout: float = 15.0) -> subprocess.CompletedProce
 def _no_args(command: str, args: list[str]) -> None:
     """不接受参数的命令：出现任何多余参数都是参数错误。"""
     if args:
-        raise UsageError(f"{command} 不接受参数：{args[0]}")
+        raise UsageError(t("{command} 不接受参数：{args}", command=command, args=args[0]))
 
 
 def _gateway_ready(ctx: Ctx) -> bool:
@@ -231,10 +241,10 @@ def _try_reconcile(ctx: Ctx) -> None:
     try:
         result = sync.reconcile(ctx.home)
     except Exception as exc:  # noqa: BLE001
-        ctx.warn(f"提示：网关对账失败：{_one_line(exc, ctx)}")
+        ctx.warn(t("提示：网关对账失败：{exc}", exc=_one_line(exc, ctx)))
         return
     if result.get("state") == "error":
-        ctx.warn(f"提示：网关对账未完成：{_one_line(result.get('detail') or '原因未知', ctx)}")
+        ctx.warn(t("提示：网关对账未完成：{reason}", reason=_one_line(localize(result.get('detail') or '') or t('原因未知'), ctx)))
 
 
 def _pending_count(config: dict) -> int:
@@ -275,7 +285,7 @@ def cmd_start(ctx: Ctx, args: list[str]) -> int:
     """start：启动容器并等待就绪（<=90 秒），随后尽力拉起菜单栏应用。"""
     _no_args("start", args)
     result = lifecycle.start(ctx.home)
-    ctx.say(f"已启动，服务运行中，端口 {result.get('port')}")
+    ctx.say(t("已启动，服务运行中，端口 {port}", port=result.get('port')))
     app_launch(ctx)
     return EXIT_OK
 
@@ -284,7 +294,7 @@ def cmd_stop(ctx: Ctx, args: list[str]) -> int:
     """stop：停止全部容器（幂等）。菜单栏应用常驻，不随 stop 退出。"""
     _no_args("stop", args)
     lifecycle.stop(ctx.home)
-    ctx.say("已停止")
+    ctx.say(t("已停止"))
     return EXIT_OK
 
 
@@ -292,7 +302,7 @@ def cmd_restart(ctx: Ctx, args: list[str]) -> int:
     """restart：停止后再启动；中途失败保持停止并报错。"""
     _no_args("restart", args)
     result = lifecycle.restart(ctx.home)
-    ctx.say(f"已重启，服务运行中，端口 {result.get('port')}")
+    ctx.say(t("已重启，服务运行中，端口 {port}", port=result.get('port')))
     app_launch(ctx)
     return EXIT_OK
 
@@ -306,10 +316,10 @@ def cmd_status(ctx: Ctx, args: list[str]) -> int:
     _no_args("status", args)
     info = lifecycle.status(ctx.home)
     if info["state"] == "docker_down":
-        ctx.say("Docker 未运行")
+        ctx.say(t("Docker 未运行"))
         return EXIT_FAIL
     if info["state"] == "not_installed":
-        ctx.say("UniOne 未安装，请先运行 unione install")
+        ctx.say(t("UniOne 未安装，请先运行 unione install"))
         return EXIT_FAIL
     config = store.read(ctx.home)
     health_doc = health.read(ctx.home)
@@ -326,13 +336,13 @@ def cmd_open(ctx: Ctx, args: list[str]) -> int:
     """open：经 ``unione://settings`` 唤起设置窗口；非 macOS 或应用未安装退出码 1。"""
     _no_args("open", args)
     if not autostart.is_supported():
-        raise CliError("本平台不支持打开设置窗口（仅 macOS）")
+        raise CliError(t("本平台不支持打开设置窗口（仅 macOS）"))
     if not autostart.app_path().is_dir():
-        raise CliError("菜单栏应用未安装，请先运行 unione install")
+        raise CliError(t("菜单栏应用未安装，请先运行 unione install"))
     done = _run(["open", SETTINGS_URL])
     if done is None or done.returncode != 0:
-        raise CliError("无法打开设置窗口")
-    ctx.say("已打开设置窗口")
+        raise CliError(t("无法打开设置窗口"))
+    ctx.say(t("已打开设置窗口"))
     return EXIT_OK
 
 
@@ -340,7 +350,7 @@ def cmd_open(ctx: Ctx, args: list[str]) -> int:
 
 STEP_TEXT = {"prepare_files": "预置网关文件", "port_check": "端口自查", "run_script": "安装容器",
              "build_app": "构建并安装菜单栏应用", "login_item": "登录项", "first_scan": "首次扫描",
-             "remove_app": "移除菜单栏应用"}
+             "remove_app": "移除菜单栏应用"}   # 使用处经 t() 翻译
 
 POST_INSTALL_HOOKS: list[Callable[[Ctx], None]] = []
 
@@ -384,7 +394,7 @@ def assemble_steps(ctx: Ctx) -> None:
 
 def _steps_text(names: list[str]) -> str:
     """把步骤名列表转成中文进度文字。"""
-    return "、".join(STEP_TEXT.get(n, n) for n in names)
+    return join_list([t(STEP_TEXT.get(n, n)) for n in names])
 
 
 def _after_install(ctx: Ctx) -> None:
@@ -396,7 +406,7 @@ def _after_install(ctx: Ctx) -> None:
     except store.StorageError:
         pending = 0
     if pending:
-        ctx.say(f"{pending} 个待确认，请在设置页确认")
+        ctx.say(t("{pending} 个待确认，请在设置页确认", pending=pending))
 
 
 def cmd_install(ctx: Ctx, args: list[str]) -> int:
@@ -404,7 +414,7 @@ def cmd_install(ctx: Ctx, args: list[str]) -> int:
     _no_args("install", args)
     assemble_steps(ctx)
     result = lifecycle.install(ctx.home)
-    ctx.say(f"安装完成：{_steps_text(result['steps'])}")
+    ctx.say(t("安装完成：{steps}", steps=_steps_text(result['steps'])))
     _after_install(ctx)
     return EXIT_OK
 
@@ -413,11 +423,10 @@ def _confirm_delete_data(ctx: Ctx) -> bool:
     """有终端时询问是否同时删除数据（两次确认）；无终端按“保留数据”处理（的 api 假设）。"""
     if not ctx.tty:
         return False
-    if ctx.ask("是否同时删除数据（配置、访问密钥、日志、数据库）？[y/N] ").lower() not in ("y", "yes"):
+    if ctx.ask(t("是否同时删除数据（配置、访问密钥、日志、数据库）？[y/N] ")).lower() not in ("y", "yes"):
         return False
-    ctx.say("警告：删除后无法恢复；网关的 LITELLM_SALT_KEY 随 .env 一并删除，"
-            "数据库里已加密保存的内容将无法解密。")
-    return ctx.ask("请输入 yes 确认删除，其他任何输入都会保留数据：") == "yes"
+    ctx.say(t("警告：删除后无法恢复；网关的 LITELLM_SALT_KEY 随 .env 一并删除，数据库里已加密保存的内容将无法解密。"))
+    return ctx.ask(t("请输入 yes 确认删除，其他任何输入都会保留数据：")) == "yes"
 
 
 def cmd_uninstall(ctx: Ctx, args: list[str]) -> int:
@@ -426,7 +435,7 @@ def cmd_uninstall(ctx: Ctx, args: list[str]) -> int:
     assemble_steps(ctx)
     delete = _confirm_delete_data(ctx)
     lifecycle.uninstall(ctx.home, delete_data=delete, confirm_delete_data=delete)
-    ctx.say("卸载完成，数据已删除" if delete else "卸载完成，数据已保留")
+    ctx.say(t("卸载完成，数据已删除") if delete else t("卸载完成，数据已保留"))
     return EXIT_OK
 
 
@@ -435,7 +444,7 @@ def cmd_reinstall(ctx: Ctx, args: list[str]) -> int:
     _no_args("reinstall", args)
     assemble_steps(ctx)
     result = lifecycle.reinstall(ctx.home)
-    ctx.say(f"重装完成：{_steps_text(result['install']['steps'])}；配置与密钥已保留")
+    ctx.say(t("重装完成：{steps}；配置与密钥已保留", steps=_steps_text(result['install']['steps'])))
     _after_install(ctx)
     return EXIT_OK
 
@@ -464,7 +473,7 @@ def cmd_test(ctx: Ctx, args: list[str]) -> int:
     config, secret_doc = store._read_pair(ctx.home)
     jobs = _probe_jobs(config, secret_doc)
     if not jobs:
-        ctx.say("没有可测试的大模型")
+        ctx.say(t("没有可测试的大模型"))
         return EXIT_OK
     sent = health.iso()
     results = probe.probe_many(jobs)
@@ -485,13 +494,13 @@ def cmd_test(ctx: Ctx, args: list[str]) -> int:
         result = results.get(model["id"])
         if result is None:
             continue
-        reason = "" if result.ok else health.classify(health.reason_kind_of(result.err_kind)).reason
+        reason = "" if result.ok else localize(health.classify(health.reason_kind_of(result.err_kind)).reason)
         rows.append({"name": model["name"], "provider": by_provider[model["provider_id"]], "ok": result.ok,
                      "reason": reason, "ms": result.ms})
     for line in render.test_lines(rows, ctx.color):
         ctx.say(line)
     bad = sum(1 for r in rows if not r["ok"])
-    ctx.say(f"共 {len(rows)} 个大模型，{bad} 个不可用" if bad else f"共 {len(rows)} 个大模型，全部可用")
+    ctx.say(t("共 {total} 个大模型，{bad} 个不可用", total=len(rows), bad=bad) if bad else t("共 {total} 个大模型，全部可用", total=len(rows)))
     _try_reconcile(ctx)
     return EXIT_FAIL if bad else EXIT_OK
 
@@ -596,11 +605,11 @@ def follow_calls(ctx: Ctx, position: tuple[str, int], secrets: list[str], stop: 
 def _container_logs(ctx: Ctx, follow: bool) -> int:
     """logs --container：容器输出（逐行脱敏）；-f 时用 ``docker compose logs -f`` 跟随。"""
     if not dockerx.docker_running():
-        raise CliError("Docker 未运行")
+        raise CliError(t("Docker 未运行"))
     try:
         target = dockerx.resolve_target(ctx.home)
     except gw.GatewayError:
-        raise CliError("UniOne 未安装，请先运行 unione install") from None
+        raise CliError(t("UniOne 未安装，请先运行 unione install")) from None
     secrets = _known_secrets(ctx)
     if not follow:
         for line in dockerx.logs(target).splitlines():
@@ -629,7 +638,7 @@ def cmd_logs(ctx: Ctx, args: list[str]) -> int:
         elif arg == "-f":
             follow = True
         else:
-            raise UsageError(f"logs 不支持的参数：{arg}")
+            raise UsageError(t("logs 不支持的参数：{arg}", arg=arg))
     if container:
         return _container_logs(ctx, follow)
     secrets = _known_secrets(ctx)
@@ -643,7 +652,7 @@ def cmd_logs(ctx: Ctx, args: list[str]) -> int:
         except KeyboardInterrupt:
             pass
     elif not rows:
-        ctx.say("暂无请求日志")
+        ctx.say(t("暂无请求日志"))
     return EXIT_OK
 
 
@@ -663,18 +672,18 @@ def cmd_key(ctx: Ctx, args: list[str]) -> int:
             new = True
         elif arg == "--set":
             if not rest:
-                raise UsageError("--set 需要给出密钥")
+                raise UsageError(t("--set 需要给出密钥"))
             value = rest.pop(0)
         elif arg.startswith("--set="):
             value = arg[len("--set="):]
         else:
-            raise UsageError(f"key 不支持的参数：{arg}")
+            raise UsageError(t("key 不支持的参数：{arg}", arg=arg))
     if new and value is not None:
-        raise UsageError("--new 与 --set 不能同时使用")
+        raise UsageError(t("--new 与 --set 不能同时使用"))
     if not new and value is None:
         current = snippets.reveal(ctx.home)["key"]
         if not current:
-            raise CliError("尚未生成访问密钥，请先运行 unione key --new")
+            raise CliError(t("尚未生成访问密钥，请先运行 unione key --new"))
         ctx.say(current)
         return EXIT_OK
     try:
@@ -685,12 +694,12 @@ def cmd_key(ctx: Ctx, args: list[str]) -> int:
     except models.ValidationError as exc:
         raise UsageError(redact(exc, [value or ""], limit=200)) from None
     except GatewayUnavailable:
-        raise CliError("网关未就绪，访问密钥未改动，请先运行 unione start") from None
+        raise CliError(t("网关未就绪，访问密钥未改动，请先运行 unione start")) from None
     if new:
         ctx.say(snippets.reveal(ctx.home)["key"])
-        ctx.warn("已生成新访问密钥，旧密钥已失效")
+        ctx.warn(t("已生成新访问密钥，旧密钥已失效"))
     else:
-        ctx.say("访问密钥已更新，旧密钥已失效")
+        ctx.say(t("访问密钥已更新，旧密钥已失效"))
     return EXIT_OK
 
 
@@ -699,13 +708,13 @@ def cmd_key(ctx: Ctx, args: list[str]) -> int:
 def cmd_autostart(ctx: Ctx, args: list[str]) -> int:
     """autostart on|off：开关开机自启（登录项 + settings.autostart，与设置页同源）；非 macOS 或操作失败退出码 1。"""
     if len(args) != 1 or args[0] not in ("on", "off"):
-        raise UsageError("autostart 需要参数 on 或 off")
+        raise UsageError(t("autostart 需要参数 on 或 off"))
     if args[0] == "on":
         autostart.enable(ctx.home)
-        ctx.say("开机自启已开启")
+        ctx.say(t("开机自启已开启"))
     else:
         autostart.disable(ctx.home)
-        ctx.say("开机自启已关闭")
+        ctx.say(t("开机自启已关闭"))
     return EXIT_OK
 
 
@@ -713,7 +722,7 @@ def cmd_autostart(ctx: Ctx, args: list[str]) -> int:
 
 def _show_paths(ctx: Ctx, paths: list[str]) -> None:
     """列出记住的扫描路径（带序号）。"""
-    ctx.say("记住的扫描路径：")
+    ctx.say(t("记住的扫描路径："))
     for index, path in enumerate(paths, start=1):
         ctx.say(f"  {index}  {path}")
 
@@ -723,7 +732,7 @@ def _confirm_paths(ctx: Ctx) -> bool:
     while True:
         paths = scanner.get_paths_info(ctx.home)["paths"]
         _show_paths(ctx, paths)
-        answer = ctx.ask("回车开始扫描，a <路径> 新增，d <序号> 删除，q 退出：")
+        answer = ctx.ask(t("回车开始扫描，a <路径> 新增，d <序号> 删除，q 退出："))
         if answer == "":
             return True
         if answer.lower() == "q":
@@ -736,9 +745,9 @@ def _confirm_paths(ctx: Ctx) -> bool:
             elif action.lower() == "d" and rest.isdigit() and 1 <= int(rest) <= len(paths):
                 scanner.set_paths(paths[:int(rest) - 1] + paths[int(rest):], ctx.home)
             else:
-                ctx.say("无法识别，请输入 回车、a <路径>、d <序号> 或 q")
+                ctx.say(t("无法识别，请输入 回车、a <路径>、d <序号> 或 q"))
         except scanner.ScanError as exc:
-            ctx.say(f"未修改：{exc}")
+            ctx.say(t("未修改：{exc}", exc=exc))
 
 
 def _scan_summary(ctx: Ctx, report: scanner.ScanReport) -> None:
@@ -746,19 +755,19 @@ def _scan_summary(ctx: Ctx, report: scanner.ScanReport) -> None:
     data = report.to_dict()
     for info in data["paths"]:
         if info.get("exists"):
-            ctx.say(f"路径 {info['path']}：{info.get('files', 0)} 个文件")
+            ctx.say(t("路径 {path}：{count} 个文件", path=info['path'], count=info.get('files', 0)))
         else:
-            ctx.say(f"路径 {info['path']}：不存在")
-    for title, key in (("新增", "added"), ("刷新", "refreshed"), ("未变", "unchanged")):
+            ctx.say(t("路径 {path}：不存在", path=info['path']))
+    for title, key in ((t("新增"), "added"), (t("刷新"), "refreshed"), (t("未变"), "unchanged")):
         part = data[key]
-        ctx.say(f"{title}：供应商 {len(part['providers'])} 个，大模型 {len(part['models'])} 个")
+        ctx.say(t("{title}：供应商 {providers} 个，大模型 {models} 个", title=title, providers=len(part['providers']), models=len(part['models'])))
     for item in data["skipped"]:
-        ctx.say(f"跳过：{redact(item.get('file'), limit=200)}（{redact(item.get('reason'), limit=200)}）")
+        ctx.say(t("跳过：{file}（{reason}）", file=redact(item.get('file'), limit=200), reason=redact(item.get('reason'), limit=200)))
     for item in data["conflicts"]:
-        ctx.say(f"冲突：{redact(item.get('provider'), limit=100)}，{redact(item.get('note'), limit=200)}")
+        ctx.say(t("冲突：{provider}，{note}", provider=redact(item.get('provider'), limit=100), note=redact(item.get('note'), limit=200)))
     pending = data["pending"]["providers"] + data["pending"]["models"]
     if pending:
-        ctx.say(f"{pending} 个待确认，请在设置页确认")
+        ctx.say(t("{pending} 个待确认，请在设置页确认", pending=pending))
 
 
 def cmd_scan(ctx: Ctx, args: list[str]) -> int:
@@ -784,7 +793,7 @@ def cmd_config(ctx: Ctx, args: list[str]) -> int:
     except ModuleNotFoundError as exc:
         if exc.name != "unione_core.cli_config":
             raise
-        raise CliError("config 交互式配置尚未提供") from None
+        raise CliError(t("config 交互式配置尚未提供")) from None
     return int(module.run(args, ctx))
 
 
@@ -801,20 +810,20 @@ def _usage_hint(argument: str) -> str:
     """未知参数的提示文字；已废弃的旧选项与 reset 额外说明去向。"""
     name = argument.split("=", 1)[0]
     if name in DEPRECATED:
-        return f"{name} 已废弃，请使用设置页或 unione config / unione scan（unione -h 查看帮助）"
-    return f"未知参数：{name}（unione -h 查看帮助）"
+        return t("{name} 已废弃，请使用设置页或 unione config / unione scan（unione -h 查看帮助）", name=name)
+    return t("未知参数：{name}（unione -h 查看帮助）", name=name)
 
 
 def dispatch(ctx: Ctx, argv: list[str]) -> int:
     """解析并执行；参数错误抛 :class:`UsageError`，操作失败抛 :class:`CliError` 或核心库异常（由 :func:`main` 统一处理）。"""
     if not argv or argv[0] in ("-h", "--help", "help"):
-        ctx.out.write(HELP)
+        ctx.out.write(help_text())
         return EXIT_OK
     command, args = argv[0], argv[1:]
     if command not in COMMANDS:
         raise UsageError(_usage_hint(command))
     if any(a in ("-h", "--help") for a in args):
-        ctx.out.write(HELP)
+        ctx.out.write(help_text())
         return EXIT_OK
     for arg in args:  # 旧选项出现在任何子命令后面同样按已废弃处理，提示更明确
         if arg.split("=", 1)[0] in DEPRECATED:
@@ -832,16 +841,16 @@ def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:
     try:
         return dispatch(ctx, list(sys.argv[1:] if argv is None else argv))
     except UsageError as exc:
-        ctx.warn(f"错误：{exc}")
+        ctx.warn(t("错误：{exc}", exc=exc))
         return EXIT_USAGE
     except CliError as exc:
-        ctx.warn(f"错误：{_one_line(exc, ctx)}")
+        ctx.warn(t("错误：{exc}", exc=_one_line(exc, ctx)))
         return exc.code
     except lifecycle.LifecycleError as exc:
         if exc.code == "docker_down":
-            ctx.warn("Docker 未运行")
+            ctx.warn(t("Docker 未运行"))
             return EXIT_FAIL
-        ctx.warn(f"错误：{_one_line(exc, ctx)}")
+        ctx.warn(t("错误：{exc}", exc=_one_line(exc, ctx)))
         return EXIT_USAGE if exc.code == "port_invalid" else EXIT_FAIL
     except KeyboardInterrupt:
         return 130
@@ -849,12 +858,13 @@ def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:
         return EXIT_OK
     except (scanner.ScanError, store.StorageError, autostart.AutostartError, LiteLLMError, gw.GatewayError,
             dockerx.DockerError, models.ValidationError) as exc:
-        ctx.warn(f"错误：{_one_line(exc, ctx)}")
+        ctx.warn(t("错误：{exc}", exc=_one_line(exc, ctx)))
         return EXIT_FAIL
     except Exception as exc:  # noqa: BLE001 - 统一出口：只留一行原因，不打印堆栈
-        ctx.warn(f"错误：{type(exc).__name__}：{_one_line(exc, ctx)}")
+        ctx.warn(t("错误：{kind}：{exc}", kind=type(exc).__name__, exc=_one_line(exc, ctx)))
         return EXIT_FAIL
 
 
 if __name__ == "__main__":
+    init_from_env()   # 命令行语言：UNIONE_LANG > LC_ALL > LC_MESSAGES > LANG，全空为中文
     sys.exit(main())

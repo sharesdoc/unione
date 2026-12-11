@@ -55,6 +55,7 @@ final class CtlClient {
         func go() {
             var req = URLRequest(url: URL(string: AppConfig.baseURL.absoluteString + path)!)
             req.httpMethod = method
+            req.setValue(L10n.lang, forHTTPHeaderField: "Accept-Language")
             if method == "POST" { req.timeoutInterval = 120 } // 启停重启阻塞到稳定
             session.dataTask(with: req) { data, resp, _ in
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0

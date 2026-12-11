@@ -137,8 +137,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
         guard status.isReachable, let token = AppConfig.token,
               let url = URL(string: AppConfig.baseURL.absoluteString + "/ui?t=" + token) else {
             loadedToken = nil; loadFailed = true
-            web.loadHTMLString(Self.notice(waitTries < 30 ? "UniOne 正在启动，请稍候…"
-                : "UniOne 还没有启动起来，正在继续尝试。也可以右键点击菜单栏图标，选择“重新启动 UniOne”。"), baseURL: nil)
+            web.loadHTMLString(Self.notice(waitTries < 30 ? L("waitStarting") : L("waitLong")), baseURL: nil)
             scheduleRetry()
             return
         }
@@ -280,7 +279,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
     // ---- 外观切换----
     /// 外观选项：(保存值, 图标 SF Symbol, 名称)。顺序即工具栏中从左到右的顺序。
     static let themes: [(value: String, symbol: String, label: String)] = [
-        ("light", "sun.max.fill", "白天"), ("dark", "moon.fill", "夜晚"), ("system", "circle.lefthalf.filled", "跟随系统"),
+        ("light", "sun.max.fill", L("themeLight")), ("dark", "moon.fill", L("themeDark")), ("system", "circle.lefthalf.filled", L("themeSystem")),
     ]
     /// UserDefaults 键：保存用户选的外观（light / dark / system），默认 system。
     static let themeKey = "UniOneTheme"
@@ -326,7 +325,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
             }
             let g = NSToolbarItemGroup(itemIdentifier: id, images: imgs, selectionMode: .selectOne,
                                        labels: Self.themes.map { $0.label }, target: self, action: #selector(themePicked(_:)))
-            g.label = "外观"
+            g.label = L("appearance")
             g.controlRepresentation = .expanded   // 始终以一组分段按钮展示，选中项高亮
             for (i, sub) in g.subitems.enumerated() { sub.toolTip = Self.themes[i].label }
             g.selectedIndex = Self.themes.firstIndex { $0.value == Self.savedTheme } ?? 2
@@ -334,7 +333,7 @@ final class SettingsWindow: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
         }
         guard id == Self.menuItemID else { return nil }
         let it = NSMenuToolbarItem(itemIdentifier: id)
-        it.label = "服务状态"
+        it.label = L("serviceStatus")
         // 图标与菜单栏同色（随状态变化/闪烁），并去掉下拉箭头，点图标直接弹菜单。
         it.image = status.statusIcon
         it.menu = status.makeMenu(forSettingsWindow: true)
@@ -389,7 +388,7 @@ extension SettingsWindow: WKDownloadDelegate {
 
     private func showExportFailure(_ why: String) {
         let alert = NSAlert()
-        alert.messageText = "导出失败"
+        alert.messageText = L("exportFailed")
         alert.informativeText = why
         alert.beginSheetModal(for: settingsWindowForSheet, completionHandler: nil)
     }

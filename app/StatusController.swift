@@ -152,7 +152,7 @@ final class StatusController: NSObject {
             if let last = lastNotified[e.kind], now.timeIntervalSince(last) < notifyInterval { continue }
             lastNotified[e.kind] = now
             let name = e.service.isEmpty ? "UniOne" : e.service
-            notifier.post("上下文超限：\(name)，请更换大模型")
+            notifier.post(L10n.f("ctxExceeded", name))
         }
     }
 
@@ -174,9 +174,9 @@ final class StatusController: NSObject {
             let why = first.detail.isEmpty ? first.reason : first.detail
             let pname = provider.isEmpty ? "UniOne" : provider
             if list.count == 1 {
-                notifier.post("\(pname) / \(first.model) 不可用：\(why)")
+                notifier.post(L10n.f("muOne", pname, first.model, why))
             } else {
-                notifier.post("\(pname) 的 \(list.count) 个模型不可用：\(why)")
+                notifier.post(L10n.f("muMany", pname, list.count, why))
             }
         }
         muTimer?.invalidate(); muTimer = nil
@@ -201,9 +201,9 @@ final class StatusController: NSObject {
         switch i.serviceState {
         case "running": return .running
         case "stopped", "not_installed": return .stopped
-        case "starting": return .busy("服务启动中")
-        case "stopping": return .busy("服务停止中")
-        case "installing", "uninstalling", "reinstalling": return .busy("安装/卸载处理中")
+        case "starting": return .busy(L("svcStarting"))
+        case "stopping": return .busy(L("svcStopping"))
+        case "installing", "uninstalling", "reinstalling": return .busy(L("svcBusy"))
         default: return .stopped
         }
     }
@@ -285,12 +285,12 @@ final class StatusController: NSObject {
         var ctlProblem = false, dockerDown = false
         switch shown {
         case .running:
-            statusText = "服务运行中"; canStop = true; canRestart = true
-            if let i = info { sub = "端口 \(i.port) · 策略：\(i.policy == "random" ? "随机" : "顺序")" }
-        case .stopped: statusText = "服务已停止"; canStart = true
-        case .dockerDown: statusText = "Docker 未运行"; dockerDown = true
-        case .ctlDown: statusText = "UniOne 后台未就绪"; ctlProblem = true
-        case .starting: statusText = "UniOne 启动中…"
+            statusText = L("running"); canStop = true; canRestart = true
+            if let i = info { sub = L10n.f("portPolicy", String(i.port), L(i.policy == "random" ? "policyRandom" : "policyOrder")) }
+        case .stopped: statusText = L("stopped"); canStart = true
+        case .dockerDown: statusText = L("dockerDown"); dockerDown = true
+        case .ctlDown: statusText = L("ctlDown"); ctlProblem = true
+        case .starting: statusText = L("starting")
         case .busy(let t): statusText = t
         }
         let head = NSMenuItem(title: statusText, action: nil, keyEquivalent: "")
@@ -301,20 +301,20 @@ final class StatusController: NSObject {
         }
         menu.addItem(.separator())
         if ctlProblem {
-            menu.addItem(entry("重新启动 UniOne", #selector(restartCtl), enabled: true))   // 不对用户暴露“控制服务”概念
+            menu.addItem(entry(L("restartUniOne"), #selector(restartCtl), enabled: true))   // 不对用户暴露“控制服务”概念
         } else {
-            menu.addItem(entry("启动", #selector(startSvc), enabled: canStart))
-            menu.addItem(entry("停止", #selector(stopSvc), enabled: canStop))
-            menu.addItem(entry("重启", #selector(restartSvc), enabled: canRestart))
-            if dockerDown { menu.addItem(entry("启动 Docker", #selector(startDocker), enabled: true)) }
+            menu.addItem(entry(L("start"), #selector(startSvc), enabled: canStart))
+            menu.addItem(entry(L("stop"), #selector(stopSvc), enabled: canStop))
+            menu.addItem(entry(L("restart"), #selector(restartSvc), enabled: canRestart))
+            if dockerDown { menu.addItem(entry(L("startDocker"), #selector(startDocker), enabled: true)) }
         }
         menu.addItem(.separator())
         if !forSettingsWindow {
-            let open = entry("打开设置…", #selector(openSettingsAction), enabled: true)
+            let open = entry(L("openSettings"), #selector(openSettingsAction), enabled: true)
             open.keyEquivalent = ","
             menu.addItem(open)
         }
-        let quit = entry("退出 UniOne", #selector(quitApp), enabled: true)
+        let quit = entry(L("quit"), #selector(quitApp), enabled: true)
         quit.keyEquivalent = "q"
         menu.addItem(quit)
         return menu

@@ -19,6 +19,20 @@
 #===============================================================================
 set -Euo pipefail
 
+# 界面语言：UNIONE_LANG（zh|en）> LC_ALL > LC_MESSAGES > LANG 的第一个非空值；zh 开头为中文，其他为英文，全空为中文。
+UI_LANG=zh
+case "${UNIONE_LANG:-}" in
+  zh|en) UI_LANG="$UNIONE_LANG" ;;
+  *)
+    for _v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+      [ -n "$_v" ] || continue
+      case "$_v" in zh*|ZH*) UI_LANG=zh ;; *) UI_LANG=en ;; esac
+      break
+    done ;;
+esac
+# 按界面语言输出：T "中文" "English"
+T() { if [ "$UI_LANG" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$SCRIPT_DIR"
 STATE_FILE="$PROJECT_ROOT/.install.cfg"
@@ -27,12 +41,36 @@ BUILD_OUTPUT_DIR="dist"
 # shellcheck disable=SC1091
 [ -f "$PROJECT_ROOT/build-configuration" ] && . "$PROJECT_ROOT/build-configuration"
 
-usage() { sed -n '3,/^#====/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; }
+usage_en() {
+  cat <<'USAGE_EOF'
+run-unione - daily start/stop of the UniOne trial version (pairs with ./install)
+
+Usage:
+  ./run-unione {start|stop|restart|status|open|logs|test} [args...]
+
+Commands:
+  start     Start the trial gateway containers and launch the menu bar app from dist/ (reads the trial data directory)
+  stop      Quit the menu bar app and stop the trial gateway containers
+  restart   stop, then start
+  status    Show the trial gateway and the availability of every model
+  open      Open the settings window (through the running menu bar app)
+  logs      Show request logs; other arguments are passed to unione logs (e.g. -f)
+  test      Probe all models once and print the results
+
+The trial data directory comes from .install.cfg written by ./install; UNIONE_NO_APP=1 is set throughout,
+and the official app under ~/Applications is not used.
+Environment: UNIONE_LANG=zh|en forces the language (otherwise LC_ALL, LC_MESSAGES, LANG decide; default zh).
+USAGE_EOF
+}
+
+usage() {
+  if [ "$UI_LANG" = en ]; then usage_en; else sed -n '3,/^#====/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; fi
+}
 die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
 
-[ -f "$STATE_FILE" ] || die "尚未试用安装，请先运行 ./install -bi"
+[ -f "$STATE_FILE" ] || die "$(T "尚未试用安装，请先运行 ./install -bi" "The trial is not installed yet; run ./install -bi first")"
 DATA_DIR="$(sed -n 's/^DATA_DIR=//p' "$STATE_FILE" | tail -n 1)"
-[ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || die "试用数据目录不存在，请先运行 ./install -i"
+[ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || die "$(T "试用数据目录不存在，请先运行 ./install -i" "The trial data directory does not exist; run ./install -i first")"
 
 export UNIONE_HOME="$DATA_DIR" UNIONE_NO_APP=1 UNIONE_PYTHON
 UNIONE_BIN="$PROJECT_ROOT/bin/unione"
@@ -44,18 +82,18 @@ app_running() { pgrep -f "$APP_EXE" >/dev/null 2>&1; }
 
 # 从 dist/ 启动菜单栏应用，传入试用数据目录；未编译或非 macOS 时只提示。
 start_app() {
-  [ "$(uname -s)" = Darwin ] || { echo "非 macOS，不启动菜单栏应用"; return 0; }
-  [ -x "$APP_EXE" ] || { echo "菜单栏应用未编译，跳过（./install -b 编译）"; return 0; }
-  if app_running; then echo "菜单栏应用已在运行"; return 0; fi
+  [ "$(uname -s)" = Darwin ] || { echo "$(T "非 macOS，不启动菜单栏应用" "Not macOS; not starting the menu bar app")"; return 0; }
+  [ -x "$APP_EXE" ] || { echo "$(T "菜单栏应用未编译，跳过（./install -b 编译）" "The menu bar app is not built; skipping (build it with ./install -b)")"; return 0; }
+  if app_running; then echo "$(T "菜单栏应用已在运行" "The menu bar app is already running")"; return 0; fi
   open -n -g "$DIST_APP" --args --home "$DATA_DIR"
-  echo "菜单栏应用已启动（数据目录 ${DATA_DIR}）"
+  echo "$(T "菜单栏应用已启动（数据目录 ${DATA_DIR}）" "Menu bar app started (data directory ${DATA_DIR})")"
 }
 
 # 退出 dist 版菜单栏应用（它会一并结束自己看护的控制服务）。
 stop_app() {
   if app_running; then
     pkill -f "$APP_EXE" || true
-    echo "菜单栏应用已退出"
+    echo "$(T "菜单栏应用已退出" "Menu bar app quit")"
   fi
   return 0
 }
@@ -67,10 +105,10 @@ case "$cmd" in
   restart) stop_app; "$UNIONE_BIN" stop; "$UNIONE_BIN" start && start_app ;;
   status)  "$UNIONE_BIN" status ;;
   open)
-    app_running || die "菜单栏应用未运行，请先 ./run-unione start"
+    app_running || die "$(T "菜单栏应用未运行，请先 ./run-unione start" "The menu bar app is not running; run ./run-unione start first")"
     open "unione://settings" ;;
   logs)    "$UNIONE_BIN" logs "$@" ;;
   test)    "$UNIONE_BIN" test ;;
   -h|--help|help|"") usage ;;
-  *) die "未知命令：${cmd}（./run-unione -h 查看帮助）" 2 ;;
+  *) die "$(T "未知命令：${cmd}（./run-unione -h 查看帮助）" "Unknown command: ${cmd} (see ./run-unione -h)")" 2 ;;
 esac

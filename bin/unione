@@ -14,6 +14,20 @@
 
 set -uo pipefail
 
+# 界面语言：UNIONE_LANG（zh|en）> LC_ALL > LC_MESSAGES > LANG 的第一个非空值；zh 开头为中文，其他为英文，全空为中文。
+UI_LANG=zh
+case "${UNIONE_LANG:-}" in
+  zh|en) UI_LANG="$UNIONE_LANG" ;;
+  *)
+    for _v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+      [ -n "$_v" ] || continue
+      case "$_v" in zh*|ZH*) UI_LANG=zh ;; *) UI_LANG=en ;; esac
+      break
+    done ;;
+esac
+# 按界面语言输出：T "中文" "English"
+T() { if [ "$UI_LANG" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
 resolve_self() {
     # 逐层解开软链，返回脚本真实所在目录（兼容 macOS / Linux）
     local src="$1"
@@ -34,12 +48,12 @@ SVC_HOME="$(cd "$SELF_DIR/.." && pwd)"
 PYTHON="${UNIONE_PYTHON:-$(command -v python3 || true)}"
 
 if [ -z "$PYTHON" ] || [ ! -x "$PYTHON" ]; then
-    printf '错误：找不到 Python 解释器 %s（需要 Python 3.11+，可用 UNIONE_PYTHON 指定）\n' "${PYTHON:-python3}" >&2
+    printf "$(T '错误：找不到 Python 解释器 %s（需要 Python 3.11+，可用 UNIONE_PYTHON 指定）' 'Error: cannot find a Python interpreter %s (Python 3.11+ is required; set UNIONE_PYTHON to choose one)')\n" "${PYTHON:-python3}" >&2
     exit 1
 fi
 
 if ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
-    printf '错误：Python 解释器 %s 版本过低，需要 Python 3.11 及以上（可用 UNIONE_PYTHON 指定）\n' "$PYTHON" >&2
+    printf "$(T '错误：Python 解释器 %s 版本过低，需要 Python 3.11 及以上（可用 UNIONE_PYTHON 指定）' 'Error: Python interpreter %s is too old; Python 3.11 or newer is required (set UNIONE_PYTHON to choose one)')\n" "$PYTHON" >&2
     exit 1
 fi
 

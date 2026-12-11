@@ -33,6 +33,8 @@
 
 from __future__ import annotations
 
+from .i18n import t
+
 import copy
 import json
 import os
@@ -160,9 +162,9 @@ def _expand(path: str) -> Path:
 def _skip_reason(name: str) -> str | None:
     """按文件名判断是否直接跳过；返回原因，可解析返回 None。"""
     if name == FILE_PREFIX or name == FILE_PREFIX + ".":
-        return "无后缀的 settings.json，不是供应商配置"
+        return t("无后缀的 settings.json，不是供应商配置")
     if name[len(FILE_PREFIX) + 1:] == UNIONE_SUFFIX:
-        return "settings.json.unione 是使用方配置，读取会造成自己调自己"
+        return t("settings.json.unione 是使用方配置，读取会造成自己调自己")
     return None
 
 
@@ -218,7 +220,7 @@ def list_files(paths: list[str]) -> tuple[list[Candidate], list[dict], list[dict
                 info["files"] += 1
                 rel = f"{DISABLED_DIR}/{name}" if in_disabled else name
                 display = base + rel
-                reason = "位于 disabled/ 目录下，已停用" if in_disabled else _skip_reason(name)
+                reason = t("位于 disabled/ 目录下，已停用") if in_disabled else _skip_reason(name)
                 if reason:
                     skipped.append({"file": display, "reason": reason})
                     continue
@@ -269,7 +271,7 @@ def parse_one(data: object, rel: str, display: str | None = None) -> ParsedFile:
         SkipFile: 内容不是对象、缺地址/密钥、地址无效（原因不含地址与密钥）。
     """
     if not isinstance(data, dict):
-        raise SkipFile("内容不是 JSON 对象")
+        raise SkipFile(t("内容不是 JSON 对象"))
     env = data.get("env")
     env = env if isinstance(env, dict) else {}
 
@@ -279,16 +281,16 @@ def parse_one(data: object, rel: str, display: str | None = None) -> ParsedFile:
 
     url = text("ANTHROPIC_BASE_URL")
     if not url:
-        raise SkipFile("缺少访问地址（env.ANTHROPIC_BASE_URL）")
+        raise SkipFile(t("缺少访问地址（env.ANTHROPIC_BASE_URL）"))
     token, plain = text("ANTHROPIC_AUTH_TOKEN"), text("ANTHROPIC_API_KEY")
     api_key = token or plain
     if not api_key:
-        raise SkipFile("缺少密钥（ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY）")
+        raise SkipFile(t("缺少密钥（ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY）"))
     auth_style = "bearer" if token else "x-api-key"   #
     try:
         models.normalize_url(url)
     except models.ValidationError:
-        raise SkipFile("访问地址无效（需 http/https 且不含用户信息）") from None
+        raise SkipFile(t("访问地址无效（需 http/https 且不含用户信息）")) from None
 
     file_context = _positive_int(env.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS"))
     found: dict[str, ParsedModel] = {}
@@ -324,14 +326,14 @@ def _read_candidates(candidates: list[Candidate]) -> tuple[list[ParsedFile], lis
     for item in candidates:
         try:
             if item.path.stat().st_size > MAX_FILE_BYTES:
-                raise SkipFile("文件过大，不像 settings 配置")
+                raise SkipFile(t("文件过大，不像 settings 配置"))
             try:
                 with item.path.open("r", encoding="utf-8") as stream:
                     data = json.load(stream)
             except (json.JSONDecodeError, UnicodeError):
-                raise SkipFile("JSON 解析失败") from None
+                raise SkipFile(t("JSON 解析失败")) from None
             except OSError:
-                raise SkipFile("文件无法读取") from None
+                raise SkipFile(t("文件无法读取")) from None
             pf = parse_one(data, item.rel, item.display)
             pf.mtime_ns = _mtime_ns(item.path)   #
             parsed.append(pf)
@@ -514,14 +516,14 @@ def normalize_paths(paths: object) -> list[str]:
         ScanError: ``invalid_paths``，不是字符串列表或整理后为空。
     """
     if not isinstance(paths, (list, tuple)) or not all(isinstance(p, str) for p in paths):
-        raise ScanError("invalid_paths", "扫描路径必须是字符串列表")
+        raise ScanError("invalid_paths", t("扫描路径必须是字符串列表"))
     result: list[str] = []
     for item in paths:
         item = item.strip()
         if item and item not in result:
             result.append(item)
     if not result:
-        raise ScanError("invalid_paths", "至少需要一个扫描路径")
+        raise ScanError("invalid_paths", t("至少需要一个扫描路径"))
     return result
 
 
@@ -533,7 +535,7 @@ def _scan_lock(home: str | os.PathLike[str] | None) -> Iterator[None]:
     try:
         guard.__enter__()  # 只有“拿锁超时”才算 busy；正文里的版本冲突(ConflictError)须原样抛出
     except store.ConflictError:
-        raise ScanError("busy", "另一个扫描正在进行") from None
+        raise ScanError("busy", t("另一个扫描正在进行")) from None
     try:
         yield
     finally:
@@ -665,14 +667,14 @@ def scan(paths: list[str] | None = None, home: str | os.PathLike[str] | None = N
         # 只扫已勾选启用的路径；一个都没有（含默认工具条目）则不扫描
         paths = [p for p in scan_cfg["paths"] if p not in disabled]
         if not paths and not (default_tools and tool_detectors.runnable_tools(disabled)):
-            raise ScanError("no_paths", "没有启用的扫描路径")
+            raise ScanError("no_paths", t("没有启用的扫描路径"))
     else:
         paths = normalize_paths(paths)
     with _scan_lock(home):
         try:
             backup_dir = store.backup(home)
         except store.StorageError:
-            raise ScanError("backup_failed", "扫描前备份失败，已终止，配置未改动") from None
+            raise ScanError("backup_failed", t("扫描前备份失败，已终止，配置未改动")) from None
         candidates, skipped, infos = list_files(paths)
         parsed, bad = _read_candidates(candidates)
         if default_tools:
@@ -716,7 +718,7 @@ def scan(paths: list[str] | None = None, home: str | os.PathLike[str] | None = N
         try:
             store._update_pair(mutate, expected_revision=expected_revision, home=home)
         except models.ValidationError:
-            raise ScanError("failed", "合并结果校验未通过，配置未改动") from None
+            raise ScanError("failed", t("合并结果校验未通过，配置未改动")) from None
         return holder["report"]
 
 
@@ -757,7 +759,7 @@ def set_paths(paths: list[str], home: str | os.PathLike[str] | None = None,
     cleaned = normalize_paths(paths)
     if disabled_paths is not None and (not isinstance(disabled_paths, (list, tuple))
                                        or not all(isinstance(p, str) for p in disabled_paths)):
-        raise ScanError("invalid_paths", "未启用路径必须是字符串列表")
+        raise ScanError("invalid_paths", t("未启用路径必须是字符串列表"))
     keep = set(cleaned) | _known_tool_paths()
     holder: dict[str, list[str]] = {}
 
@@ -807,7 +809,7 @@ def confirm_provider(provider_id: str, home: str | os.PathLike[str] | None = Non
     """
     current = store.read(home)
     if not any(p["id"] == provider_id for p in current["providers"]):
-        raise ScanError("not_found", "供应商不存在")
+        raise ScanError("not_found", t("供应商不存在"))
     _check_noop_revision(current, expected_revision)
     return {"provider_id": provider_id, "confirmed_models": [], "assigned": [], "revision": current["revision"]}
 
@@ -825,7 +827,7 @@ def confirm_model(model_id: str, home: str | os.PathLike[str] | None = None,
     """
     current = store.read(home)
     if not any(m["id"] == model_id for m in current["models"]):
-        raise ScanError("not_found", "大模型不存在")
+        raise ScanError("not_found", t("大模型不存在"))
     _check_noop_revision(current, expected_revision)
     return {"model_id": model_id, "confirmed_provider": None, "assigned": [], "revision": current["revision"]}
 

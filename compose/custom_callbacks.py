@@ -45,9 +45,9 @@ from litellm.integrations.custom_logger import CustomLogger
 LOG_DIR = os.environ.get("UNIONE_LOG_DIR", "/logs")   # compose mounts ./logs here
 RETENTION_DAYS = 14 # 配置项: keep today and the 13 days before it
 ERR_MSG_LIMIT = 300 # err_msg: sanitized, at most 300 characters
-UNAVAILABLE_TEXT = "暂无可用大模型"
+UNAVAILABLE_TEXT = "暂无可用大模型 / No model is currently available"   # 容器内不知道调用方语言：中英并列一句
 # fixed caller text when no model of the service can hold the input.
-CONTEXT_TEXT = "上下文超限，请更换大模型"
+CONTEXT_TEXT = "上下文超限，请更换大模型 / Context limit exceeded, please switch to another model"
 # LiteLLM's pre-call check message ends each candidate with "Max Input Tokens=<n>, Got=<input tokens>"
 # (litellm/router_rust/steps/precall.py, ContextWindowExceededError); only the counter is read.
 _CONTEXT_GOT = re.compile(r"Got=(\d+)")

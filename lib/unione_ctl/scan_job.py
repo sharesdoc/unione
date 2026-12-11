@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+from unione_core import i18n
+from unione_core.i18n import t
+
 import logging
 import threading
 import time
@@ -62,15 +65,15 @@ class ScanJob:
             scanner.ScanError: ``busy``，本进程已有任务在运行；``no_paths``，没有启用的扫描路径。
         """
         if scanner.count_enabled_sources(self.home) == 0:
-            raise scanner.ScanError("no_paths", "没有启用的扫描路径")
+            raise scanner.ScanError("no_paths", t("没有启用的扫描路径"))
         with self._lock:
             if self._state == "running":
-                raise scanner.ScanError("busy", "另一个扫描正在进行")
+                raise scanner.ScanError("busy", t("另一个扫描正在进行"))
             self._job = uuid.uuid4().hex[:12]
             self._state, self._events, self._summary, self._error = "running", [], None, None
             self._started = time.time()
             job = self._job
-        threading.Thread(target=self._run, args=(job, expected_revision), name="unione-ctl-scan", daemon=True).start()
+        threading.Thread(target=self._run, args=(job, expected_revision, i18n.current()), name="unione-ctl-scan", daemon=True).start()
         return job
 
     # ------------------------------------------------------------------ 线程体
@@ -81,12 +84,19 @@ class ScanJob:
             if job != self._job:
                 return
             if len(self._events) == MAX_EVENTS:
-                self._events.append({"kind": "note", "path": "", "text": "事件过多，后续明细已省略"})
+                self._events.append({"kind": "note", "path": "", "text": t("事件过多，后续明细已省略")})
             elif len(self._events) < MAX_EVENTS:
                 self._events.append(clean)
 
-    def _run(self, job: str, expected_revision: int | None) -> None:
-        """线程体：扫描 -> 记统计/错误 -> 触发对账；任何异常都转成失败状态，不外抛。"""
+    def _run(self, job: str, expected_revision: int | None, lang: str | None = None) -> None:
+        """线程体：扫描 -> 记统计/错误 -> 触发对账；任何异常都转成失败状态，不外抛。
+
+        ``lang`` 是启动任务那次请求的语言：整个线程在该语言下渲染事件与错误文案（事件存的是已渲染文本）。
+        """
+        with i18n.use(lang):
+            self._run_inner(job, expected_revision)
+
+    def _run_inner(self, job: str, expected_revision: int | None) -> None:
         summary, error = None, None
         try:
             report = scanner.scan(None, home=self.home, expected_revision=expected_revision,
@@ -95,10 +105,10 @@ class ScanJob:
         except scanner.ScanError as exc:
             error = {"code": exc.code, "message": redact(str(exc))}
         except store.ConflictError:
-            error = {"code": "conflict", "message": "配置已在别处更新，请刷新后重试"}
+            error = {"code": "conflict", "message": t("配置已在别处更新，请刷新后重试")}
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("scan failed: %s", redact(exc))
-            error = {"code": "failed", "message": "扫描失败，配置未改动"}
+            error = {"code": "failed", "message": t("扫描失败，配置未改动")}
         if summary is not None and self.on_saved is not None:
             try:
                 self.on_saved()

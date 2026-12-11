@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+from unione_core import i18n
+from unione_core.i18n import t
+
 import argparse
 import logging
 import logging.handlers
@@ -57,36 +60,52 @@ def _running_instance(home: Path) -> int | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """解析参数并启动 uvicorn（阻塞），返回退出码。"""
-    parser = argparse.ArgumentParser(prog="python -m unione_ctl", description="UniOne 本地控制服务（127.0.0.1）")
-    parser.add_argument("--home", help="数据目录，默认 $UNIONE_HOME 或 ~/.unione")
-    parser.add_argument("--port", type=int, help="监听端口，默认 settings.control_port（4390）")
-    parser.add_argument("--no-monitor", action="store_true", help="不托管健康监测器")
-    parser.add_argument("--no-background", action="store_true", help="不开后台循环")
-    try:
-        args = parser.parse_args(argv)
-    except SystemExit as exc:
-        return int(exc.code or 0)
-    import uvicorn
-    from .app import create_app, resolve_port
+    """解析参数并启动 uvicorn（阻塞），返回退出码。
 
-    home = store.home_path(args.home)
-    try:
-        port = resolve_port(home, args.port)
-    except (ValueError, store.StorageError) as exc:
-        print(f"错误：{exc}", file=sys.stderr)
-        return 2
-    existing = _running_instance(home)
-    if existing is not None:
-        print(f"控制服务已在运行（pid {existing}）", file=sys.stderr)
-        return 1
-    _setup_logging(home)
+    启动期的帮助与错误提示按环境变量语言输出（``UNIONE_LANG`` > ``LC_ALL`` > ``LC_MESSAGES`` > ``LANG``，全空为中文）；
+    进入服务循环后文案语言只由各请求的 ``Accept-Language`` 决定。
+    """
+    with i18n.use(i18n.lang_from_env()):
+        prepared = _prepare(argv)
+    if isinstance(prepared, int):
+        return prepared
+    import uvicorn
+    from .app import create_app
+
+    args, home, port = prepared
     # 接上开机自启挂接点；登录项安装/卸载步骤由 tasks 后台启动时注册。
     from unione_core import autostart
     app = create_app(home, port, background=not args.no_background, monitor=not args.no_monitor,
                      hooks={"autostart": autostart.make_hook(home)})
     uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, log_level="warning")
     return 0
+
+
+def _prepare(argv: list[str] | None):
+    """解析参数并做启动前检查；失败返回退出码（int），成功返回 ``(args, home, port)``。"""
+    parser = argparse.ArgumentParser(prog="python -m unione_ctl", description=t("UniOne 本地控制服务（127.0.0.1）"))
+    parser.add_argument("--home", help=t("数据目录，默认 $UNIONE_HOME 或 ~/.unione"))
+    parser.add_argument("--port", type=int, help=t("监听端口，默认 settings.control_port（4390）"))
+    parser.add_argument("--no-monitor", action="store_true", help=t("不托管健康监测器"))
+    parser.add_argument("--no-background", action="store_true", help=t("不开后台循环"))
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    from .app import resolve_port
+
+    home = store.home_path(args.home)
+    try:
+        port = resolve_port(home, args.port)
+    except (ValueError, store.StorageError) as exc:
+        print(t("错误：{exc}", exc=exc), file=sys.stderr)
+        return 2
+    existing = _running_instance(home)
+    if existing is not None:
+        print(t("控制服务已在运行（pid {existing}）", existing=existing), file=sys.stderr)
+        return 1
+    _setup_logging(home)
+    return args, home, port
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from unione_core.i18n import t
+
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Request, Response
@@ -54,7 +56,7 @@ def provider_secret(provider_id: str, ctx: Context = Depends(get_ctx)):
     except Exception as exc:  # noqa: BLE001
         raise convert(exc) from exc
     if not isinstance(entry, dict) or "api_key" not in entry:
-        raise not_found("该供应商没有保存密钥")
+        raise not_found(t("该供应商没有保存密钥"))
     return JSONResponse({"api_key": entry["api_key"]}, headers={"Cache-Control": "no-store", "Pragma": "no-cache"})
 
 
@@ -122,10 +124,10 @@ def measure_cancel(request: Request, ctx: Context = Depends(get_ctx)) -> dict:
 
 # 添加供应商后列举上游模型的结果提示（固定中文短语，不含上游正文与密钥）
 _LIST_HINT = {
-    "unsupported": "该上游不支持列出模型，请手动添加大模型",
-    "auth": "上游拒绝了密钥，未能列出模型，请手动添加大模型",
-    "connect": "连不上上游，未能列出模型，请手动添加大模型",
-    "timeout": "上游响应超时，未能列出模型，请手动添加大模型",
+    "unsupported": t("该上游不支持列出模型，请手动添加大模型"),
+    "auth": t("上游拒绝了密钥，未能列出模型，请手动添加大模型"),
+    "connect": t("连不上上游，未能列出模型，请手动添加大模型"),
+    "timeout": t("上游响应超时，未能列出模型，请手动添加大模型"),
 }
 
 
@@ -144,9 +146,9 @@ def _list_and_add_models(request: Request, ctx: Context, provider_id: str, proto
     if listing.err_kind is not None:
         state = "unsupported" if listing.err_kind == "unsupported" else "failed"
         return revision, {"state": state, "added": 0, "skipped": 0,
-                          "message": _LIST_HINT.get(listing.err_kind, "未能列出模型，请手动添加大模型")}
+                          "message": t(_LIST_HINT.get(listing.err_kind, "未能列出模型，请手动添加大模型"))}
     if not listing.models:
-        return revision, {"state": "empty", "added": 0, "skipped": 0, "message": "上游没有返回任何模型，请手动添加大模型"}
+        return revision, {"state": "empty", "added": 0, "skipped": 0, "message": t("上游没有返回任何模型，请手动添加大模型")}
     out: dict = {}
     config = ctx.save(ops.mutate_add_listed_models(provider_id, listing.models, out), None, pair=True)
     # 新生成的大模型各自检测协议（后台；供应商级结果已在添加时得出，不重做）
@@ -155,7 +157,8 @@ def _list_and_add_models(request: Request, ctx: Context, provider_id: str, proto
     if out["ids"] and tasks is not None and tasks.monitor is not None:
         tasks.monitor.probe_models(out["ids"])   # 后台各探测一次，结果写入可用状态；测试按钮见后续任务
     return config["revision"], {"state": "ok", "added": out["added"], "skipped": out["skipped"],
-                                "message": f"已列出 {out['added']} 个大模型" + (f"（{out['skipped']} 个已存在）" if out["skipped"] else "")}
+                                "message": t("已列出 {added} 个大模型", added=out["added"])
+                                + (t("（{skipped} 个已存在）", skipped=out["skipped"]) if out["skipped"] else "")}
 
 
 @router.post("/api/providers")
@@ -314,7 +317,7 @@ def run_scan(request: Request, response: Response, payload: Optional[dict] = Bod
         job = request.app.state.scan_job.start()   # 版本号已在上面核对，不再传进线程，避免扫描期间别处写入造成误报冲突
     except scanner.ScanError as exc:
         if exc.code == "no_paths":
-            return {"started": False, "job": None, "message": "没有启用的扫描路径"}
+            return {"started": False, "job": None, "message": t("没有启用的扫描路径")}
         raise convert(exc) from exc
     response.status_code = 202
     return {"started": True, "job": job}
@@ -338,7 +341,7 @@ def _start_test(request: Request, response: Response, provider_id: str, model_id
     """启动测试任务；这些大模型全部已在测试中时 409 busy，部分在测则只测其余的。"""
     job, started, skipped = request.app.state.test_job.start(provider_id, model_ids)
     if not started:
-        raise busy("所选大模型正在测试中")
+        raise busy(t("所选大模型正在测试中"))
     response.status_code = 202
     return {"job": job, "provider_id": provider_id, "model_ids": started, "skipped": skipped}
 

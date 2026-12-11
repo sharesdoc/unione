@@ -78,7 +78,7 @@ INFERENCE_PATTERNS = tuple(re.compile(p) for p in (
 ))
 # Headers LiteLLM reads a caller key from; every one that is present must equal the master key.
 CREDENTIAL_HEADERS = ("authorization", "x-api-key", "api-key", "x-litellm-api-key", "x-goog-api-key")
-ADMIN_ONLY_TEXT = "该接口仅限管理使用"   # fixed generic 403 text, nothing from LiteLLM
+ADMIN_ONLY_TEXT = "该接口仅限管理使用 / This endpoint is for administration only"   # fixed generic 403 text, nothing from LiteLLM
 # ---- --
 # Response headers that can reveal the gateway, vendor or model; removed on rewritten paths.
 LEAK_HEADER_PREFIXES = ("x-litellm-", "llm_provider-", "openai-", "anthropic-")
@@ -97,9 +97,9 @@ OWN_FORMAT_ERROR = re.compile(r"^[\w/.\-]+:\s*(?:Missing required parameter|Inva
 ERROR_BODY_LIMIT = 1 << 20      # never buffer more than 1 MiB of an error answer
 SERVICE_NAME_LIMIT = 64         # characters of the caller-supplied service name echoed back
 DEFAULT_SERVICE = "UniOne"      # used when the request names no usable service
-UNAVAILABLE_TEXT = "暂无可用大模型"
+UNAVAILABLE_TEXT = "暂无可用大模型 / No model is currently available"   # 容器内不知道调用方语言：中英并列一句
 # fixed text for "no model of the service can hold the input".
-CONTEXT_TEXT = "上下文超限，请更换大模型"
+CONTEXT_TEXT = "上下文超限，请更换大模型 / Context limit exceeded, please switch to another model"
 # How LiteLLM signals that case (measured in the installed 1.112.0 source, the image pins 1.113.0):
 # the router's pre-call check (litellm/router_rust/steps/precall.py, ``raise ContextWindowExceededError``)
 # raises ``litellm.ContextWindowExceededError`` (HTTP 400, a ``BadRequestError``) with the message
@@ -114,8 +114,8 @@ CONTEXT_TEXT = "上下文超限，请更换大模型"
 # fixed text our callback answers. LiteLLM's request-validation errors start with a route label
 # (``/chat/completions: ...``), so client echo cannot take the prefix position.
 CONTEXT_MESSAGE_PREFIX = "litellm.ContextWindowExceededError:"
-AUTH_TEXT = "访问密钥无效或未授权"          # generic: own 401/403, never LiteLLM's text
-FORMAT_TEXT = "请求格式错误，请检查请求参数"  # generic: own 400/422, never LiteLLM's text
+AUTH_TEXT = "访问密钥无效或未授权 / Invalid or unauthorized access key"          # generic: own 401/403, never LiteLLM's text
+FORMAT_TEXT = "请求格式错误，请检查请求参数 / Malformed request, please check the request parameters"  # generic: own 400/422, never LiteLLM's text
 _SCHEME_AUTHORITY = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://[^/?#]*")
 
 

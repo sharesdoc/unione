@@ -18,6 +18,8 @@ the plain key (:func:`reveal`, ``snippets(..., reveal=True)``) are for the CLI a
 
 from __future__ import annotations
 
+from .i18n import localize, t
+
 import json
 import os
 import re
@@ -69,15 +71,15 @@ def validate_value(value: object) -> str:
             16 characters. The message states the reason and never echoes the value.
     """
     if not isinstance(value, str):
-        raise models.ValidationError("访问密钥必须是字符串")
+        raise models.ValidationError(t("访问密钥必须是字符串"))
     if not value.startswith(KEY_PREFIX):
-        raise models.ValidationError("访问密钥必须以 sk- 开头")
+        raise models.ValidationError(t("访问密钥必须以 sk- 开头"))
     if len(value) < MIN_LENGTH:
-        raise models.ValidationError(f"访问密钥长度不少于 {MIN_LENGTH} 位")
+        raise models.ValidationError(t("访问密钥长度不少于 {MIN_LENGTH} 位", MIN_LENGTH=MIN_LENGTH))
     # 密钥会被原样拼进
     # Codex TOML、JSON 与 HTTP 头，引号/反斜杠/换行/空白/控制字符都可能破坏或注入片段，一律拒绝。
     if not _SAFE_KEY.fullmatch(value):
-        raise models.ValidationError("访问密钥只能包含可打印的英文字符，不得含空格、引号、反斜杠、反引号或控制字符")
+        raise models.ValidationError(t("访问密钥只能包含可打印的英文字符，不得含空格、引号、反斜杠、反引号或控制字符"))
     return value
 
 
@@ -331,7 +333,8 @@ def view(home: str | os.PathLike[str] | None = None) -> dict:
                                                  "max_output_tokens") is not None},
         "codex": {},
     }
-    return {"prefs": prefs, "effective": eff, "computed": computed, "unsupported": UNSUPPORTED, "notes": NOTES}
+    return {"prefs": prefs, "effective": eff, "computed": computed, "unsupported": {tool: [{k: localize(v) for k, v in item.items()} for item in items] for tool, items in UNSUPPORTED.items()},
+            "notes": {tool: [localize(note) for note in notes] for tool, notes in NOTES.items()}}
 
 
 def mutate_prefs(patch: dict):
@@ -389,28 +392,28 @@ def _codex(openai_url: str, key_text: str, eff: dict) -> str:
     所有插入的值只有：服务名（白名单）、整数、地址与密钥（密钥字符集已在 validate_value 限制）。
     """
     lines = [
-        "# UniOne 的 Codex 配置片段：保存到 ~/.codex/config.toml（与已有内容合并，勿重复键）。",
-        'model_provider = "unione"  # 使用下面定义的 UniOne 供应商',
-        f'model = "{eff["model"]}"  # 大模型服务名：{TIER_MAX}（最强）/ {TIER_MID} / {TIER_MIN}（最快）/ unione（全部）',
+        t("# UniOne 的 Codex 配置片段：保存到 ~/.codex/config.toml（与已有内容合并，勿重复键）。"),
+        t("model_provider = \"unione\"  # 使用下面定义的 UniOne 供应商"),
+        t("model = \"{model}\"  # 大模型服务名：{TIER_MAX}（最强）/ {TIER_MID} / {TIER_MIN}（最快）/ unione（全部）", model=eff['model'], TIER_MAX=TIER_MAX, TIER_MID=TIER_MID, TIER_MIN=TIER_MIN),
     ]
     if eff["context_tokens"] is not None:
-        lines += ["# 模型上下文窗口（token 数），默认取该服务全部成员里最小的上下文上限",
+        lines += [t("# 模型上下文窗口（token 数），默认取该服务全部成员里最小的上下文上限"),
                   f'model_context_window = {eff["context_tokens"]}']
     if eff["compact_token_limit"] is not None:
-        lines += ["# 对话累计达到该 token 数就自动压缩历史",
+        lines += [t("# 对话累计达到该 token 数就自动压缩历史"),
                   f'model_auto_compact_token_limit = {eff["compact_token_limit"]}']
     else:
-        lines += ["# model_auto_compact_token_limit = 0  # 自动压缩的 token 阈值；不写则由 Codex 按模型默认处理"]
+        lines += [t("# model_auto_compact_token_limit = 0  # 自动压缩的 token 阈值；不写则由 Codex 按模型默认处理")]
     lines += [
-        "# 注意：Codex 没有“最大输出长度”配置项，此处无法设置。",
+        t("# 注意：Codex 没有“最大输出长度”配置项，此处无法设置。"),
         "",
         "[model_providers.unione]",
         'name = "UniOne"',
-        f'base_url = "{openai_url}"  # OpenAI 地址（带 /v1）',
-        'wire_api = "responses"  # Codex 目前只支持 responses 协议',
-        f'experimental_bearer_token = "{key_text}"  # 访问密钥（官方不推荐明文，可改用 env_key 读环境变量）',
-        "# request_max_retries = 4  # 请求失败重试次数，默认 4",
-        "# stream_idle_timeout_ms = 300000  # 流式响应空闲超时（毫秒），默认 300000",
+        t("base_url = \"{openai_url}\"  # OpenAI 地址（带 /v1）", openai_url=openai_url),
+        t("wire_api = \"responses\"  # Codex 目前只支持 responses 协议"),
+        t("experimental_bearer_token = \"{key_text}\"  # 访问密钥（官方不推荐明文，可改用 env_key 读环境变量）", key_text=key_text),
+        t("# request_max_retries = 4  # 请求失败重试次数，默认 4"),
+        t("# stream_idle_timeout_ms = 300000  # 流式响应空闲超时（毫秒），默认 300000"),
         "",
     ]
     return "\n".join(lines)
@@ -433,34 +436,34 @@ def _opencode(openai_url: str, key_text: str, eff: dict) -> str:
         limit = f'"limit": {{"context": {eff["context_tokens"]}, "output": {eff["max_output_tokens"]}}}'
     lines = [
         "{",
-        "  // UniOne 的 OpenCode 配置片段：保存为 opencode.jsonc（OpenCode 支持带注释的 JSONC）。",
+        t("  // UniOne 的 OpenCode 配置片段：保存为 opencode.jsonc（OpenCode 支持带注释的 JSONC）。"),
         '  "$schema": "https://opencode.ai/config.json",',
-        "  // 供应商：OpenAI 兼容协议，地址带 /v1（Chat Completions 与 Responses 均可）",
+        t("  // 供应商：OpenAI 兼容协议，地址带 /v1（Chat Completions 与 Responses 均可）"),
         '  "providers": {',
         '    "unione": {',
         '      "package": "@opencode/ai/providers/openai-compatible",',
         '      "name": "UniOne",',
         '      "settings": {',
         f'        "baseURL": {q(openai_url)},',
-        f'        "apiKey": {q(key_text)}  // 访问密钥',
+        t("        \"apiKey\": {key_text}  // 访问密钥", key_text=q(key_text)),
         "      },",
-        "      // 可选模型；limit.context=上下文窗口，limit.output=最大输出（token 数），未设置则不写",
+        t("      // 可选模型；limit.context=上下文窗口，limit.output=最大输出（token 数），未设置则不写"),
         '      "models": {',
     ]
     for index, name in enumerate(names):
         tail = "," if index < len(names) - 1 else ""
         body = f'{{"name": {q(name)}' + (f", {limit}" if limit else "") + "}"
         lines.append(f"        {q(name)}: {body}{tail}")
-    lines += ["      }", "    }", "  },", "  // 默认模型，格式 供应商/模型",
+    lines += ["      }", "    }", "  },", t("  // 默认模型，格式 供应商/模型"),
               f'  "model": {q("unione/" + eff["model"])},']
-    lines += ["  // 自动压缩：auto 开关；buffer 为窗口里预留的百分比（较新版本才支持）",
+    lines += [t("  // 自动压缩：auto 开关；buffer 为窗口里预留的百分比（较新版本才支持）"),
               '  "compaction": {', f'    "auto": {"true" if eff["compact_auto"] else "false"}' +
               ("," if eff["compact_buffer_pct"] is not None else "")]
     if eff["compact_buffer_pct"] is not None:
         lines.append(f'    "buffer": {q(str(eff["compact_buffer_pct"]) + "%")}')
     lines.append("  }" + ("," if eff["subagent_model"] else ""))
     if eff["subagent_model"]:
-        lines += ["  // 子代理（general）使用的模型", '  "agents": {', f'    "general": {{"model": {q("unione/" + eff["subagent_model"])}}}', "  }"]
+        lines += [t("  // 子代理（general）使用的模型"), '  "agents": {', f'    "general": {{"model": {q("unione/" + eff["subagent_model"])}}}', "  }"]
     lines += ["}", ""]
     return "\n".join(lines)
 
@@ -499,5 +502,5 @@ def snippets(home: str | os.PathLike[str] | None = None, reveal: bool = False) -
     for text in result.values():
         for secret in reserved:
             if secret in text:
-                raise SnippetLeakError("配置片段含有主密钥或供应商密钥，已拒绝输出")
+                raise SnippetLeakError(t("配置片段含有主密钥或供应商密钥，已拒绝输出"))
     return result

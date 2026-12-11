@@ -32,7 +32,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 echo "编译 Swift ..."
 swiftc -O -o "$APP/Contents/MacOS/UniOne" \
   -framework AppKit -framework WebKit -framework UserNotifications \
-  "$HERE/Config.swift" "$HERE/CtlSupervisor.swift" "$HERE/CtlClient.swift" \
+  "$HERE/L10n.swift" "$HERE/Config.swift" "$HERE/CtlSupervisor.swift" "$HERE/CtlClient.swift" \
   "$HERE/StatusController.swift" "$HERE/SettingsWindow.swift" "$HERE/main.swift"
 
 # 生成应用图标 AppIcon.icns（系统通知、访达、程序坞显示用）。

@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+from unione_core import i18n
+from unione_core.i18n import t
+
 import contextlib
 import logging
 import os
@@ -32,8 +35,12 @@ from .tasks import BackgroundTasks, OpTracker, StatusCache, SyncRunner
 
 LOGGER = logging.getLogger("unione.ctl")
 WEB_DIR = Path(__file__).resolve().parent / "web"
-PLACEHOLDER = ("<!doctype html><meta charset=utf-8><title>UniOne</title>"
-               "<p>UniOne 控制服务运行中，设置页界面文件尚未安装（lib/unione_ctl/web/index.html）。</p>")
+def placeholder() -> str:
+    """设置页界面文件缺失时的占位页（按当前请求语言）。"""
+    return t("<!doctype html><meta charset=utf-8><title>UniOne</title><p>UniOne 控制服务运行中，设置页界面文件尚未安装（lib/unione_ctl/web/index.html）。</p>")
+
+
+
 # 不写访问日志的路径：密钥原文出口（“请求与响应不写日志”）与高频轮询
 QUIET_SUFFIXES = ("/secret", "/key/reveal")
 QUIET_PATHS = ("/api/changes", "/api/logs/new")
@@ -48,9 +55,9 @@ def resolve_port(home: str | os.PathLike[str] | None, port: int | None = None) -
     settings = store.read(home)["settings"]
     chosen = port or env_port() or settings["control_port"]
     if not 1024 <= chosen <= 65535:
-        raise ValueError("控制服务端口须为 1024-65535")
+        raise ValueError(t("控制服务端口须为 1024-65535"))
     if chosen == settings["port"]:
-        raise ValueError("控制服务端口不能等于网关端口")
+        raise ValueError(t("控制服务端口不能等于网关端口"))
     return chosen
 
 
@@ -121,26 +128,27 @@ def create_app(home: str | os.PathLike[str] | None = None, port: int | None = No
     @app.exception_handler(RequestValidationError)
     async def _validation(_request: Request, exc: RequestValidationError) -> JSONResponse:
         loc = [part for part in (exc.errors()[0].get("loc") or []) if isinstance(part, str) and part != "body"]
-        return error_response(ApiError(422, "invalid", "请求格式或参数非法", ".".join(loc) or None))
+        return error_response(ApiError(422, "invalid", t("请求格式或参数非法"), ".".join(loc) or None))
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(_request: Request, exc: StarletteHTTPException) -> JSONResponse:
         if exc.status_code == 404:
-            return error_response(ApiError(404, "not_found", "资源不存在"))
-        return error_response(ApiError(exc.status_code, "invalid", "请求不被支持"))
+            return error_response(ApiError(404, "not_found", t("资源不存在")))
+        return error_response(ApiError(exc.status_code, "invalid", t("请求不被支持")))
 
     # ---- 鉴权/校验/日志中间件 -------------------------------------------------
     @app.middleware("http")
     async def guard(request: Request, call_next):
         """顺序：Host(403) -> Origin(403) -> 令牌换 Cookie（/ui?t=）-> Cookie(401) -> 业务 -> 统一头与日志。"""
         started = time.monotonic()
+        i18n.set_lang(i18n.lang_from_header(request.headers.get("accept-language")))   # 本请求的文案语言（缺省 zh）
         path = request.url.path
         guarded = path == "/ui" or path.startswith("/ui/") or path.startswith("/api/")
         response: JSONResponse | RedirectResponse | None = None
         if not auth.host_ok(request.headers.get("host")):
-            response = error_response(ApiError(403, "forbidden_host", "Host 不合法"))
+            response = error_response(ApiError(403, "forbidden_host", t("Host 不合法")))
         elif not auth.origin_ok(request.headers.get("origin")):
-            response = error_response(ApiError(403, "forbidden_host", "Origin 不合法"))
+            response = error_response(ApiError(403, "forbidden_host", t("Origin 不合法")))
         elif guarded:
             exchange = path == "/ui" and "t" in request.query_params
             if exchange:
@@ -148,9 +156,9 @@ def create_app(home: str | os.PathLike[str] | None = None, port: int | None = No
                     response = RedirectResponse("/ui", status_code=302)
                     response.set_cookie(COOKIE_NAME, auth.new_session(), httponly=True, samesite="strict", path="/")
                 else:
-                    response = error_response(ApiError(401, "unauthorized", "会话令牌无效"))
+                    response = error_response(ApiError(401, "unauthorized", t("会话令牌无效")))
             elif not auth.session_ok(request.cookies.get(COOKIE_NAME)):
-                response = error_response(ApiError(401, "unauthorized", "会话令牌缺失或无效"))
+                response = error_response(ApiError(401, "unauthorized", t("会话令牌缺失或无效")))
         if response is None:
             try:
                 response = await call_next(request)
@@ -172,14 +180,14 @@ def create_app(home: str | os.PathLike[str] | None = None, port: int | None = No
         index = WEB_DIR / "index.html"
         if index.is_file():
             return FileResponse(index)
-        return HTMLResponse(PLACEHOLDER)
+        return HTMLResponse(placeholder())
 
     @app.get("/ui/{asset:path}")
     def ui_asset(asset: str):
         """托管 ``lib/unione_ctl/web/`` 下的静态资源（路径穿越一律 404）。"""
         target = (WEB_DIR / asset).resolve()
         if WEB_DIR.resolve() not in target.parents or not target.is_file():
-            raise ApiError(404, "not_found", "资源不存在")
+            raise ApiError(404, "not_found", t("资源不存在"))
         return FileResponse(target)
 
     return app

@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from unione_core import i18n
+from unione_core.i18n import t
+
 import json
 import logging
 import os
@@ -59,9 +62,9 @@ def _limit(request: Request, default: int) -> int:
     try:
         value = int(raw)
     except ValueError:
-        raise invalid("limit 必须是 1~500 的整数", "limit") from None
+        raise invalid(t("limit 必须是 1~500 的整数"), "limit") from None
     if not 1 <= value <= MAX_LIMIT:
-        raise invalid("limit 必须是 1~500 的整数", "limit")
+        raise invalid(t("limit 必须是 1~500 的整数"), "limit")
     return value
 
 
@@ -126,11 +129,11 @@ def put_service(request: Request, payload: Optional[dict] = Body(default=None), 
     ops.check_unknown(body, {"port", "autostart"})
     port, autostart = body.get("port"), body.get("autostart")
     if port is None and autostart is None:
-        raise invalid("至少提供 port 或 autostart")
+        raise invalid(t("至少提供 port 或 autostart"))
     if autostart is not None and type(autostart) is not bool:
-        raise invalid("autostart 必须是布尔值", "autostart")
+        raise invalid(t("autostart 必须是布尔值"), "autostart")
     if port is not None and type(port) is not int:
-        raise invalid("端口须为 1024-65535 的整数", "port")
+        raise invalid(t("端口须为 1024-65535 的整数"), "port")
     config = ctx.check_revision(expected)
     settings = config["settings"]
     change_port = port is not None and port != settings["port"]
@@ -144,7 +147,7 @@ def put_service(request: Request, payload: Optional[dict] = Body(default=None), 
                 hook(autostart)
             except Exception as exc:  # noqa: BLE001
                 LOGGER.warning("autostart hook failed: %s", redact(exc))
-                raise ApiError(500, "internal", "开机自启设置失败，配置未改动") from exc
+                raise ApiError(500, "internal", t("开机自启设置失败，配置未改动")) from exc
         try:
             revision = ctx.save(lambda c: c["settings"].__setitem__("autostart", autostart), expected)["revision"]
         except Exception:
@@ -184,14 +187,14 @@ def service_action(action: str, request: Request, payload: Optional[dict] = Body
         ops.check_unknown(body, {"delete_data"})
         delete_data = body.get("delete_data", False)
         if type(delete_data) is not bool:
-            raise invalid("delete_data 必须是布尔值", "delete_data")
+            raise invalid(t("delete_data 必须是布尔值"), "delete_data")
         if not dockerx.docker_running():
             raise docker_down()
         ctx.tracker.acquire(action)  # 409 busy
         threading.Thread(target=_background_op, args=(ctx, action, delete_data and action == "uninstall"),
                          name=f"unione-ctl-{action}", daemon=True).start()
         return JSONResponse(status_code=202, content={"task": "accepted"})
-    raise invalid("动作须是 start/stop/restart/install/uninstall/reinstall", "action")
+    raise invalid(t("动作须是 start/stop/restart/install/uninstall/reinstall"), "action")
 
 
 def _background_op(ctx: Context, action: str, delete_data: bool) -> None:
@@ -206,12 +209,12 @@ def _background_op(ctx: Context, action: str, delete_data: bool) -> None:
             lifecycle.uninstall(ctx.home, delete_data=delete_data, confirm_delete_data=delete_data)
         else:
             lifecycle.reinstall(ctx.home)
-        lifecycle.record_last_op(action, True, {"install": "已安装", "uninstall": "已卸载", "reinstall": "已重装"}[action],
+        lifecycle.record_last_op(action, True, {"install": t("已安装"), "uninstall": t("已卸载"), "reinstall": t("已重装")}[action],
                                  ctx.home)
     except Exception as exc:  # noqa: BLE001 - 后台线程不能抛出；失败进 last_op
         LOGGER.warning("%s failed: %s", action, redact(exc))
         try:
-            lifecycle.record_last_op(action, False, str(exc) or "操作失败", ctx.home)
+            lifecycle.record_last_op(action, False, str(exc) or t("操作失败"), ctx.home)
         except Exception as inner:  # noqa: BLE001
             LOGGER.warning("record last_op failed: %s", redact(inner))
     finally:
@@ -231,7 +234,7 @@ def logs_page(request: Request, ctx: Context = Depends(get_ctx)) -> dict:
     try:
         items, next_before = ctx.logs.page(limit, request.query_params.get("before"))
     except CursorError:
-        raise invalid("before 游标非法", "before") from None
+        raise invalid(t("before 游标非法"), "before") from None
     return {"items": items, "next_before": next_before}
 
 
@@ -242,7 +245,7 @@ def logs_new(request: Request, ctx: Context = Depends(get_ctx)) -> dict:
     try:
         items, next_after, truncated = ctx.logs.new(request.query_params.get("after"), limit)
     except CursorError:
-        raise invalid("after 游标非法", "after") from None
+        raise invalid(t("after 游标非法"), "after") from None
     return {"items": items, "next_after": next_after, "truncated": truncated}
 
 
@@ -261,9 +264,9 @@ def changes(ctx: Context = Depends(get_ctx)) -> dict:
 def container_action(name: str, action: str, ctx: Context = Depends(get_ctx)) -> dict:
     """ 对 gateway/db 容器组 start/stop/restart，阻塞至稳定（≤90 秒）；网关就绪后核心库触发对账。"""
     if name not in ("gateway", "db", "litellm", "unione-proxy"):
-        raise invalid("name 须是 gateway、db、litellm 或 unione-proxy", "name")
+        raise invalid(t("name 须是 gateway、db、litellm 或 unione-proxy"), "name")
     if action not in ("start", "stop", "restart"):
-        raise invalid("action 须是 start/stop/restart", "action")
+        raise invalid(t("action 须是 start/stop/restart"), "action")
     with ctx.tracker.hold(f"container:{name}:{action}"):
         result = _run_lifecycle(lifecycle.container_action, name, action, ctx.home)
         group = "gateway" if name in ("litellm", "unione-proxy") else name   # 单容器操作按所属组判断稳定
@@ -281,7 +284,7 @@ def _settle(ctx: Context, name: str, state: str, timeout: float | None = None, i
     deadline = time.monotonic() + (SETTLE_TIMEOUT if timeout is None else timeout)
     while state in TRANSIENT:
         if time.monotonic() >= deadline:
-            raise ApiError(500, "internal", "容器状态 90 秒内未稳定，请查看容器日志")
+            raise ApiError(500, "internal", t("容器状态 90 秒内未稳定，请查看容器日志"))
         time.sleep(interval)
         try:
             state = dockerx.container_states(dockerx.resolve_target(ctx.home)).get(name, "unknown")
@@ -381,9 +384,9 @@ def _served_info(final: dict | None, tries: list[dict]) -> dict:
         provider, model = redact(row.get("provider_name") or "", limit=None), redact(row.get("model_name") or "", limit=None)
         if not (provider or model):
             continue
-        reason = _SKIP_REASON.get(row.get("err_kind"), _SKIP_REASON["unknown"])
+        reason = t(_SKIP_REASON.get(row.get("err_kind"), _SKIP_REASON["unknown"]))
         skipped.append({"provider": provider, "model": model, "reason": reason,
-                        "text": f"先试 {provider}/{model}：{reason}，已跳过"})
+                        "text": t("先试 {provider}/{model}：{reason}，已跳过", provider=provider, model=model, reason=reason)})
     out: dict = {"skipped": skipped}
     if final is not None and final.get("ok") is True and (final.get("provider_name") or final.get("model_name")):
         provider, model = redact(final.get("provider_name") or "", limit=None), redact(final.get("model_name") or "", limit=None)
@@ -391,7 +394,7 @@ def _served_info(final: dict | None, tries: list[dict]) -> dict:
         out["served_model"] = out["served"]["label"]
     else:
         out["served"] = None
-        out["served_note"] = "未能确定实际响应模型"
+        out["served_note"] = t("未能确定实际响应模型")
     return out
 
 
@@ -421,10 +424,10 @@ def test_service(name: str, ctx: Context = Depends(get_ctx)) -> dict:
         同时给 ``served_note``。失败（``ok=false``）时同样附 ``skipped``，说明前面哪些成员为什么失败。
     """
     if name not in SERVICE_NAMES:
-        raise invalid("name 须是 " + "、".join(SERVICE_NAMES), "name")
+        raise invalid(t("name 须是 {names}", names=i18n.join_list(SERVICE_NAMES)), "name")
     key = (snippets.reveal(ctx.home).get("key") or "").strip()
     if not key:
-        return {"ok": False, "ms": 0, "error": "尚未设置访问密钥，请先在接入页设置"}
+        return {"ok": False, "ms": 0, "error": t("尚未设置访问密钥，请先在接入页设置")}
     port = ctx.config()["settings"]["port"]
     body = json.dumps({"model": name, "max_tokens": 1, "messages": [{"role": "user", "content": "ping"}]}).encode()
     request = urllib.request.Request(
@@ -455,13 +458,13 @@ def test_service(name: str, ctx: Context = Depends(get_ctx)) -> dict:
         detail = summarize_error(text, [key])
         extra = _lookup_served(ctx, name, started_wall, request_id)
         extra.pop("served_note", None)   # 失败时没有“实际响应者”，只保留失败成员列表
-        return {"ok": False, "ms": spent(), "error": f"网关返回 {exc.code}" + (f"：{detail}" if detail else ""),
+        return {"ok": False, "ms": spent(), "error": (t("网关返回 {code}：{detail}", code=exc.code, detail=detail) if detail else t("网关返回 {code}", code=exc.code)),
                 "skipped": extra["skipped"]}
     except (socket.timeout, TimeoutError):
-        return {"ok": False, "ms": spent(), "error": f"测试超时（{int(SERVICE_TEST_TIMEOUT)} 秒无响应）"}
+        return {"ok": False, "ms": spent(), "error": t("测试超时（{seconds} 秒无响应）", seconds=int(SERVICE_TEST_TIMEOUT))}
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, (socket.timeout, TimeoutError)):
-            return {"ok": False, "ms": spent(), "error": f"测试超时（{int(SERVICE_TEST_TIMEOUT)} 秒无响应）"}
-        return {"ok": False, "ms": spent(), "error": f"连不上网关（127.0.0.1:{port}），请确认服务已启动"}
+            return {"ok": False, "ms": spent(), "error": t("测试超时（{seconds} 秒无响应）", seconds=int(SERVICE_TEST_TIMEOUT))}
+        return {"ok": False, "ms": spent(), "error": t("连不上网关（127.0.0.1:{port}），请确认服务已启动", port=port)}
     except (OSError, ValueError):
-        return {"ok": False, "ms": spent(), "error": f"连不上网关（127.0.0.1:{port}），请确认服务已启动"}
+        return {"ok": False, "ms": spent(), "error": t("连不上网关（127.0.0.1:{port}），请确认服务已启动", port=port)}

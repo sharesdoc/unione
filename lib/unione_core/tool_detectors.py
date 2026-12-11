@@ -32,6 +32,8 @@
 
 from __future__ import annotations
 
+from .i18n import t
+
 import json
 import os
 import re
@@ -140,14 +142,14 @@ def _read_text(path: Path) -> str:
     from .scanner import SkipFile
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
-            raise SkipFile("文件过大，不像工具配置")
+            raise SkipFile(t("文件过大，不像工具配置"))
         return path.read_text(encoding="utf-8")
     except SkipFile:
         raise
     except UnicodeError:
-        raise SkipFile("文件不是 UTF-8 文本") from None
+        raise SkipFile(t("文件不是 UTF-8 文本")) from None
     except OSError:
-        raise SkipFile("文件无法读取") from None
+        raise SkipFile(t("文件无法读取")) from None
 
 
 def _load_json(path: Path, jsonc: bool = False) -> dict:
@@ -157,9 +159,9 @@ def _load_json(path: Path, jsonc: bool = False) -> dict:
     try:
         data = json.loads(_strip_jsonc(text) if jsonc else text)
     except ValueError:
-        raise SkipFile("JSON 解析失败") from None
+        raise SkipFile(t("JSON 解析失败")) from None
     if not isinstance(data, dict):
-        raise SkipFile("内容不是 JSON 对象")
+        raise SkipFile(t("内容不是 JSON 对象"))
     return data
 
 
@@ -229,7 +231,7 @@ def _load_toml(path: Path) -> dict:
     try:
         return tomllib.loads(_read_text(path))
     except tomllib.TOMLDecodeError:
-        raise SkipFile("TOML 解析失败") from None
+        raise SkipFile(t("TOML 解析失败")) from None
 
 
 def _load_dotenv(path: Path) -> dict[str, str]:
@@ -277,15 +279,15 @@ class _Collector:
         """
         from .scanner import ParsedFile, ParsedModel, _clean_name
         if not base_url:
-            return self.skip(f"{label}：缺少访问地址")
+            return self.skip(t("{label}：缺少访问地址", label=label))
         try:
             models.normalize_url(base_url)
         except models.ValidationError:
-            return self.skip(f"{label}：访问地址无效（需 http/https 且不含用户信息）")
+            return self.skip(t("{label}：访问地址无效（需 http/https 且不含用户信息）", label=label))
         if is_self_url(base_url, self.self_ports):
-            return self.skip(f"{label}：指向 UniOne 自己的网关，不导入以免自己调自己")
+            return self.skip(t("{label}：指向 UniOne 自己的网关，不导入以免自己调自己", label=label))
         if not api_key:
-            return self.skip(f"{label}：未找到密钥（未配置、环境变量未设置或使用账号登录）")
+            return self.skip(t("{label}：未找到密钥（未配置、环境变量未设置或使用账号登录）", label=label))
         names: list[str] = []
         for raw in model_names:
             cleaned = _clean_name(raw)
@@ -342,7 +344,7 @@ def detect_claude(root: Path, environ: Mapping[str, str], self_ports: set[int], 
     if cleaned and all(m.name != cleaned[0] for m in pf.models):
         pf.models.append(ParsedModel(cleaned[0], 1_000_000 if cleaned[1] else None))
     if is_self_url(pf.base_url, self_ports):
-        raise SkipFile("指向 UniOne 自己的网关，不导入以免自己调自己")
+        raise SkipFile(t("指向 UniOne 自己的网关，不导入以免自己调自己"))
     pf.rel, pf.protocol, pf.name_hint, pf.mtime_ns = display, "anthropic", vendor_name(pf.base_url), _mtime(path)
     return [pf], []
 
@@ -502,7 +504,7 @@ def detect_qwen(root: Path, environ: Mapping[str, str], self_ports: set[int], di
     providers = data.get("modelProviders") if isinstance(data.get("modelProviders"), dict) else {}
     for kind, entries in providers.items():
         if kind not in ("openai", "anthropic"):
-            col.skip(f"{kind}：暂不支持的供应商类型")
+            col.skip(t("{kind}：暂不支持的供应商类型", kind=kind))
             continue
         for entry in entries if isinstance(entries, list) else []:
             if not isinstance(entry, dict):
@@ -532,7 +534,7 @@ def default_tool_paths(root: Path | None = None) -> list[dict]:
         "files": 1, "source": "default-tool"}]``
     """
     root = root or tools_root()
-    return [{"path": "~/" + rel, "tool": tool, "label": label, "exists": True, "files": 1,
+    return [{"path": "~/" + rel, "tool": tool, "label": t(label), "exists": True, "files": 1,
              "source": "default-tool"}
             for tool, label, rels in TOOL_FILES for rel in rels if (root / rel).is_file()]
 
@@ -581,5 +583,5 @@ def scan_tools(self_ports: set[int], environ: Mapping[str, str] | None = None, r
         except SkipFile as exc:
             skipped.append({"file": next("~/" + r for r in rels if (root / r).is_file()), "reason": str(exc)})
         except Exception:   # noqa: BLE001 — 探测器的意外错误不得中断整个扫描；不带异常文字以防泄露
-            skipped.append({"file": next("~/" + r for r in rels if (root / r).is_file()), "reason": "解析失败"})
+            skipped.append({"file": next("~/" + r for r in rels if (root / r).is_file()), "reason": t("解析失败")})
     return parsed, skipped, infos

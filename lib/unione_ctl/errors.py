@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from unione_core import models, store
+from unione_core.i18n import t
 from unione_core.lifecycle import LifecycleError
 from unione_core.litellm_client import GatewayUnavailable, LiteLLMError, MasterKeyMissing
 from unione_core.scanner import ScanError
@@ -48,9 +49,9 @@ def not_found(message: str) -> ApiError:
     return ApiError(404, "not_found", message)
 
 
-def conflict(message: str = "配置已在别处更新，请刷新后重试") -> ApiError:
+def conflict(message: str | None = None) -> ApiError:
     """409 conflict：revision 冲突或配置锁超时。"""
-    return ApiError(409, "conflict", message)
+    return ApiError(409, "conflict", message or t("配置已在别处更新，请刷新后重试"))
 
 
 def busy(message: str) -> ApiError:
@@ -60,12 +61,12 @@ def busy(message: str) -> ApiError:
 
 def docker_down() -> ApiError:
     """503 docker_down：Docker 未运行。"""
-    return ApiError(503, "docker_down", "Docker 未运行")
+    return ApiError(503, "docker_down", t("Docker 未运行"))
 
 
-def internal(message: str = "内部错误，详见 ctl.log") -> ApiError:
+def internal(message: str | None = None) -> ApiError:
     """500 internal：内部错误。"""
-    return ApiError(500, "internal", message)
+    return ApiError(500, "internal", message or t("内部错误，详见 ctl.log"))
 
 
 def from_lifecycle(exc: LifecycleError, field: str | None = None) -> ApiError:
@@ -81,12 +82,12 @@ def from_lifecycle(exc: LifecycleError, field: str | None = None) -> ApiError:
     if code in ("port_in_use", "port_invalid"):
         return invalid(message, field or "port")
     if code == "not_installed":
-        return invalid("网关尚未安装，请先安装")
+        return invalid(t("网关尚未安装，请先安装"))
     if code == "unsupported":
         return ApiError(422, "unsupported", message)
     if code == "busy":
         return busy(message)
-    return internal(message if code == "not_ready" else (message or "操作失败"))
+    return internal(message if code == "not_ready" else (message or t("操作失败")))
 
 
 def from_scan(exc: ScanError) -> ApiError:
@@ -96,14 +97,14 @@ def from_scan(exc: ScanError) -> ApiError:
     if code == "not_found":
         return not_found(message)
     if code == "busy":
-        return busy("已有扫描在进行，请等待完成")
+        return busy(t("已有扫描在进行，请等待完成"))
     if code == "invalid_paths":
         return invalid(message, "paths")
     if code == "no_paths":   #
-        return invalid("没有启用的扫描路径", "paths")
+        return invalid(t("没有启用的扫描路径"), "paths")
     if code == "backup_failed":
-        return internal("扫描前备份失败，已终止，配置未改动")
-    return internal(message or "扫描失败，配置未改动")
+        return internal(t("扫描前备份失败，已终止，配置未改动"))
+    return internal(message or t("扫描失败，配置未改动"))
 
 
 def convert(exc: BaseException) -> ApiError:
@@ -116,24 +117,24 @@ def convert(exc: BaseException) -> ApiError:
     if isinstance(exc, store.ConflictError):
         return conflict()
     if isinstance(exc, store.CorruptDataError):
-        return internal("配置文件损坏，请从 backups 目录恢复")
+        return internal(t("配置文件损坏，请从 backups 目录恢复"))
     if isinstance(exc, store.StorageError):
-        return internal("配置写入失败，配置未改动")
+        return internal(t("配置写入失败，配置未改动"))
     if isinstance(exc, models.ValidationError):
         text = str(exc)
         if text == "duplicate_address":
-            return ApiError(422, "duplicate_address", "该供应商已存在（访问地址与密钥都相同）", "base_url")
-        return invalid(f"配置校验未通过：{text}")
+            return ApiError(422, "duplicate_address", t("该供应商已存在（访问地址与密钥都相同）"), "base_url")
+        return invalid(t("配置校验未通过：{text}", text=text))
     if isinstance(exc, LifecycleError):
         return from_lifecycle(exc)
     if isinstance(exc, ScanError):
         return from_scan(exc)
     if isinstance(exc, GatewayUnavailable):
-        return ApiError(503, "gateway_not_ready", "网关未就绪，未做任何修改，请先启动服务")
+        return ApiError(503, "gateway_not_ready", t("网关未就绪，未做任何修改，请先启动服务"))
     if isinstance(exc, MasterKeyMissing):
         # 网关未安装（无主密钥）属“网关未就绪”，
         # 而“主密钥被网关拒绝”（普通 AuthError）仍是 500，二者必须区分。
-        return ApiError(503, "gateway_not_ready", "网关尚未安装，请先安装并启动服务，未做任何修改")
+        return ApiError(503, "gateway_not_ready", t("网关尚未安装，请先安装并启动服务，未做任何修改"))
     if isinstance(exc, LiteLLMError):
-        return internal("网关管理接口调用失败，详见 ctl.log")
+        return internal(t("网关管理接口调用失败，详见 ctl.log"))
     return internal()

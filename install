@@ -44,6 +44,20 @@ set -Euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$SCRIPT_DIR"
 STATE_FILE="$PROJECT_ROOT/.install.cfg"
+# 界面语言：UNIONE_LANG（zh|en）> LC_ALL > LC_MESSAGES > LANG 的第一个非空值；zh 开头为中文，其他为英文，全空为中文。
+UI_LANG=zh
+case "${UNIONE_LANG:-}" in
+  zh|en) UI_LANG="$UNIONE_LANG" ;;
+  *)
+    for _v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+      [ -n "$_v" ] || continue
+      case "$_v" in zh*|ZH*) UI_LANG=zh ;; *) UI_LANG=en ;; esac
+      break
+    done ;;
+esac
+# 按界面语言输出：T "中文" "English"
+T() { if [ "$UI_LANG" = en ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
 LOG_DIR="$PROJECT_ROOT/log"
 LOG_FILE="$LOG_DIR/install.log"
 
@@ -65,7 +79,54 @@ info() { printf '%s%s%s\n' "$C_G" "$*" "$C_0"; log "INFO $*"; }
 warn() { printf '%s%s%s\n' "$C_Y" "$*" "$C_0" >&2; log "WARN $*"; }
 die()  { printf "%s%s%s\n" "$C_R" "$1" "$C_0" >&2; log "ERROR $1"; exit "${2:-1}"; }
 
-usage() { sed -n '3,/^#====/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; }
+usage_en() {
+  cat <<'USAGE_EOF'
+install - UniOne trial installer
+
+Scope: install / uninstall / reinstall / status only. Daily start and stop belong to ./run-unione next to it.
+
+Limits of the trial install (unlike the real "unione install"):
+  * Data lives in a separate trial directory (default $HOME/.unione-trial), not the real $HOME/.unione;
+  * UNIONE_NO_APP=1 throughout: no app copied to ~/Applications, no login item, no start at login;
+  * "unione install" runs with stdin from /dev/null (no terminal), so the old port-4000 gateway
+    migration only prints instructions: the old gateway is not stopped and Claude Code config is not changed;
+  * The menu bar app is built only into the project dist/ and started from there by ./run-unione.
+
+Usage:
+  ./install [-h] [-bciIrRuUs] [-d dir] [-e env] [-f]
+
+Actions (can be combined; run in the order the characters appear):
+  -b   Build the menu bar app into dist/ (app/build.sh)
+  -c   Clear the build output dist/
+  -i   Start the gateway containers in the trial data directory and run the first model scan
+  -I   Same as -i (this project has no extra third-party dependencies)
+  -r   Reinstall: -u then -i (trial data is kept)
+  -R   Full reinstall: -U then -I (type yes to confirm)
+  -u   Uninstall the trial gateway containers, keeping the trial data
+  -U   Uninstall the trial gateway containers and delete the whole trial data directory (type yes to confirm)
+  -s   Show the install status
+
+Modifiers:
+  -d dir   Trial data directory (ignores the path rule of -e)
+  -e env   loc|dev|tst|pro, default loc; only decides the default trial data directory
+           (loc: $HOME/.unione-trial, others: $HOME/.unione-trial-<env>)
+  -f       Skip all confirmations
+  -h       Show this help
+
+Examples:
+  ./install -bi          Build the menu bar app and start the trial gateway
+  ./install -s           Show the trial install status
+  ./install -U           Remove the trial version (required before the real install, to avoid a port 4321 clash)
+
+Exit status: 0 success; 1 failure; 2 usage error.
+Environment: UNIONE_LANG=zh|en forces the language (otherwise LC_ALL, LC_MESSAGES, LANG decide; default zh).
+Compatibility: macOS bash 3.2 / Linux bash (the menu bar app build is macOS only).
+USAGE_EOF
+}
+
+usage() {
+  if [ "$UI_LANG" = en ]; then usage_en; else sed -n '3,/^#====/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; fi
+}
 
 #--- 参数解析 -------------------------------------------------------------------
 ACTIONS=""
@@ -74,7 +135,7 @@ PROFILE=""
 FORCE=0
 
 # 校验取值选项的参数存在且不是另一个选项。参数：$1 选项名，$2 取值。
-need_value() { if [ -z "${2:-}" ] || [ "${2#-}" != "$2" ]; then die "选项 $1 缺少取值" 2; fi; }
+need_value() { if [ -z "${2:-}" ] || [ "${2#-}" != "$2" ]; then die "$(T "选项 $1 缺少取值" "Option $1 needs a value")" 2; fi; }
 
 [ $# -eq 0 ] && { usage; exit 0; }
 while [ $# -gt 0 ]; do
@@ -84,24 +145,24 @@ while [ $# -gt 0 ]; do
     -e) need_value "$1" "${2:-}"; PROFILE="$2"; shift 2; continue ;;
     -*)
       cluster="${1#-}"
-      [ -n "$cluster" ] || die "未知选项：$1" 2
+      [ -n "$cluster" ] || die "$(T "未知选项：$1" "Unknown option: $1")" 2
       while [ -n "$cluster" ]; do
         ch="${cluster:0:1}"; cluster="${cluster:1}"
         case "$ch" in
           b|c|i|I|r|R|u|U|s) ACTIONS="$ACTIONS$ch" ;;
           f) FORCE=1 ;;
-          *) die "未知选项：-${ch}（-h 查看帮助）" 2 ;;
+          *) die "$(T "未知选项：-${ch}（-h 查看帮助）" "Unknown option: -${ch} (see -h)")" 2 ;;
         esac
       done
       shift ;;
-    *) die "未知参数：$1（-h 查看帮助）" 2 ;;
+    *) die "$(T "未知参数：$1（-h 查看帮助）" "Unknown argument: $1 (see -h)")" 2 ;;
   esac
 done
-[ -n "$ACTIONS" ] || die "未指定动作（-h 查看帮助）" 2
+[ -n "$ACTIONS" ] || die "$(T "未指定动作（-h 查看帮助）" "No action given (see -h)")" 2
 
 case "${PROFILE:-$DEFAULT_PROFILE}" in
   loc|dev|tst|pro) ;;
-  *) die "环境只能是 loc、dev、tst、pro：$PROFILE" 2 ;;
+  *) die "$(T "环境只能是 loc、dev、tst、pro：$PROFILE" "The environment must be loc, dev, tst or pro: $PROFILE")" 2 ;;
 esac
 
 #--- 试用数据目录：-d > -e > 上次记录 > 默认 -----------------------------------
@@ -117,8 +178,8 @@ else
   DATA_DIR="$HOME/.$NAME-trial"
 fi
 # 防误用：试用目录不得等于正式数据目录或 $HOME
-[ "$DATA_DIR" = "$HOME/.unione" ] && die "试用数据目录不能是正式目录 $HOME/.unione" 2
-[ "$DATA_DIR" = "$HOME" ] || [ "$DATA_DIR" = "/" ] && die "试用数据目录不能是 $DATA_DIR" 2
+[ "$DATA_DIR" = "$HOME/.unione" ] && die "$(T "试用数据目录不能是正式目录 $HOME/.unione" "The trial data directory cannot be the production directory $HOME/.unione")" 2
+[ "$DATA_DIR" = "$HOME" ] || [ "$DATA_DIR" = "/" ] && die "$(T "试用数据目录不能是 $DATA_DIR" "The trial data directory cannot be $DATA_DIR")" 2
 
 export UNIONE_HOME="$DATA_DIR" UNIONE_NO_APP=1 UNIONE_PYTHON
 UNIONE_BIN="$PROJECT_ROOT/bin/unione"
@@ -137,10 +198,10 @@ save_state() {
 # 询问确认。参数：$1 提示，$2 为 strong 时需输入 yes。返回 0 表示同意。
 confirm() {
   [ "$FORCE" = 1 ] && return 0
-  [ -t 0 ] || die "需要确认但当前没有终端，可加 -f 跳过确认"
+  [ -t 0 ] || die "$(T "需要确认但当前没有终端，可加 -f 跳过确认" "Confirmation is needed but there is no terminal; add -f to skip confirmations")"
   local ans
   if [ "${2:-}" = strong ]; then
-    printf '%s 输入 yes 继续：' "$1"; read -r ans; [ "$ans" = yes ]
+    printf '%s %s' "$1" "$(T '输入 yes 继续：' 'Type yes to continue: ')"; read -r ans; [ "$ans" = yes ]
   else
     printf '%s [y/N] ' "$1"; read -r ans; [ "$ans" = y ] || [ "$ans" = Y ]
   fi
@@ -149,32 +210,32 @@ confirm() {
 # 删除目录前做安全校验：非空、非根、非 $HOME、非正式数据目录。参数：$1 目录。
 safe_rm() {
   local target="$1"
-  case "$target" in ""|/|"$HOME"|"$HOME/"|"$HOME/.unione"|"$PROJECT_ROOT") die "拒绝删除：$target" ;; esac
+  case "$target" in ""|/|"$HOME"|"$HOME/"|"$HOME/.unione"|"$PROJECT_ROOT") die "$(T "拒绝删除：$target" "Refusing to delete: $target")" ;; esac
   [ -e "$target" ] && rm -rf -- "$target"
   return 0
 }
 
 # 检查运行依赖：Python 解释器与必需库、Docker。
 check_runtime() {
-  [ -n "$UNIONE_PYTHON" ] && [ -x "$UNIONE_PYTHON" ] || die "找不到 Python 解释器：${UNIONE_PYTHON:-python3}（需要 Python 3.11+，可用 UNIONE_PYTHON 指定）"
+  [ -n "$UNIONE_PYTHON" ] && [ -x "$UNIONE_PYTHON" ] || die "$(T "找不到 Python 解释器：${UNIONE_PYTHON:-python3}（需要 Python 3.11+，可用 UNIONE_PYTHON 指定）" "Cannot find a Python interpreter: ${UNIONE_PYTHON:-python3} (Python 3.11+ is required; set UNIONE_PYTHON to choose one)")"
   "$UNIONE_PYTHON" -c 'import fastapi, uvicorn' 2>/dev/null \
-    || die "Python 缺少 fastapi/uvicorn，安装说明见 https://fastapi.tiangolo.com/#installation"
-  command -v docker >/dev/null 2>&1 || die "未找到 docker，安装说明见 https://docs.docker.com/get-docker/"
-  docker info >/dev/null 2>&1 || die "Docker 未运行，请先启动 Docker Desktop"
+    || die "$(T "Python 缺少 fastapi/uvicorn，安装说明见 https://fastapi.tiangolo.com/#installation" "Python lacks fastapi/uvicorn; see https://fastapi.tiangolo.com/#installation")"
+  command -v docker >/dev/null 2>&1 || die "$(T "未找到 docker，安装说明见 https://docs.docker.com/get-docker/" "docker not found; see https://docs.docker.com/get-docker/")"
+  docker info >/dev/null 2>&1 || die "$(T "Docker 未运行，请先启动 Docker Desktop" "Docker is not running; please start Docker Desktop first")"
 }
 
 #--- 动作 -----------------------------------------------------------------------
 do_build() {
-  [ "$(uname -s)" = Darwin ] || { warn "非 macOS，跳过菜单栏应用编译"; return 0; }
+  [ "$(uname -s)" = Darwin ] || { warn "$(T "非 macOS，跳过菜单栏应用编译" "Not macOS; skipping the menu bar app build")"; return 0; }
   command -v swiftc >/dev/null 2>&1 \
-    || die "未找到 swiftc，安装说明见 https://developer.apple.com/xcode/resources/"
-  info "编译菜单栏应用到 $BUILD_OUTPUT_DIR/ ..."
-  bash "$PROJECT_ROOT/app/build.sh" -o "$PROJECT_ROOT/$BUILD_OUTPUT_DIR" || die "菜单栏应用编译失败"
-  info "编译完成：$DIST_APP"
+    || die "$(T "未找到 swiftc，安装说明见 https://developer.apple.com/xcode/resources/" "swiftc not found; see https://developer.apple.com/xcode/resources/")"
+  info "$(T "编译菜单栏应用到 $BUILD_OUTPUT_DIR/ ..." "Building the menu bar app into $BUILD_OUTPUT_DIR/ ...")"
+  bash "$PROJECT_ROOT/app/build.sh" -o "$PROJECT_ROOT/$BUILD_OUTPUT_DIR" || die "$(T "菜单栏应用编译失败" "Building the menu bar app failed")"
+  info "$(T "编译完成：$DIST_APP" "Build finished: $DIST_APP")"
 }
 
 do_clean() {
-  info "清除编译输出 $BUILD_OUTPUT_DIR/"
+  info "$(T "清除编译输出 $BUILD_OUTPUT_DIR/" "Removing build output $BUILD_OUTPUT_DIR/")"
   safe_rm "$PROJECT_ROOT/$BUILD_OUTPUT_DIR"
 }
 
@@ -192,16 +253,16 @@ g = Path(sys.argv[1]).absolute() / "gateway"
 port = gw.configured_port(g)
 print(port)
 print(1 if lifecycle.own_gateway_holds_port(g, port) else 0)
-' "$DATA_DIR")" || { warn "无法检查端口占用，交给安装步骤处理"; return 0; }
+' "$DATA_DIR")" || { warn "$(T "无法检查端口占用，交给安装步骤处理" "Cannot check port usage; leaving it to the install step")"; return 0; }
   port="$(printf '%s\n' "$info" | sed -n 1p)"
   own="$(printf '%s\n' "$info" | sed -n 2p)"
-  [ "$own" = 1 ] && { info "端口 $port 由本试用网关占用，将直接复用"; return 0; }
+  [ "$own" = 1 ] && { info "$(T "端口 $port 由本试用网关占用，将直接复用" "Port $port is used by this trial gateway itself; reusing it")"; return 0; }
   # 其他 Docker 容器
   others="$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null || true)"
   if [ -n "$others" ]; then
-    warn "端口 $port 被以下 Docker 容器占用：$(echo $others)"
-    confirm "停止这些容器以释放端口" || die "端口 $port 被占用，已取消安装"
-    for name in $others; do docker stop "$name" >/dev/null && info "已停止容器 ${name}"; done
+    warn "$(T "端口 $port 被以下 Docker 容器占用：$(echo $others)" "Port $port is in use by these Docker containers: $(echo $others)")"
+    confirm "$(T "停止这些容器以释放端口" "Stop these containers to free the port")" || die "$(T "端口 $port 被占用，已取消安装" "Port $port is in use; installation cancelled")"
+    for name in $others; do docker stop "$name" >/dev/null && info "$(T "已停止容器 ${name}" "Stopped container ${name}")"; done
     return 0
   fi
   # 普通进程（排除 Docker 后台进程）
@@ -210,14 +271,14 @@ print(1 if lifecycle.own_gateway_holds_port(g, port) else 0)
   for p in $pids; do
     name="$(ps -o comm= -p "$p" 2>/dev/null | sed 's#.*/##')"
     case "$name" in *docker*|*vpnkit*|*Docker*)
-      die "端口 $port 由 Docker 占用但找不到对应容器，请手动检查（不会结束 Docker）" ;;
+      die "$(T "端口 $port 由 Docker 占用但找不到对应容器，请手动检查（不会结束 Docker）" "Port $port is held by Docker but no matching container was found; please check manually (Docker itself will not be killed)")" ;;
     esac
-    warn "端口 $port 被进程 ${name}(${p}) 占用"
-    confirm "结束进程 ${name}(${p})" || die "端口 $port 被占用，已取消安装"
+    warn "$(T "端口 $port 被进程 ${name}(${p}) 占用" "Port $port is in use by process ${name}(${p})")"
+    confirm "$(T "结束进程 ${name}(${p})" "Kill process ${name}(${p})")" || die "$(T "端口 $port 被占用，已取消安装" "Port $port is in use; installation cancelled")"
     kill "$p" 2>/dev/null || true
     sleep 3
     kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null || true
-    info "已结束进程 ${name}(${p})"
+    info "$(T "已结束进程 ${name}(${p})" "Killed process ${name}(${p})")"
   done
 }
 
@@ -225,42 +286,42 @@ do_install() {
   check_runtime
   mkdir -p "$DATA_DIR"
   free_port
-  info "试用安装：数据目录 ${DATA_DIR}（不装应用、不设开机自启、不迁移旧网关）"
+  info "$(T "试用安装：数据目录 ${DATA_DIR}（不装应用、不设开机自启、不迁移旧网关）" "Trial install: data directory ${DATA_DIR} (no app install, no start at login, no old gateway migration)")"
   # 标准输入接 /dev/null：迁移钩子检测到无终端，只打印手工步骤，不做任何改动
-  "$UNIONE_BIN" install < /dev/null || die "试用安装失败，详情见上方输出"
+  "$UNIONE_BIN" install < /dev/null || die "$(T "试用安装失败，详情见上方输出" "The trial install failed; see the output above")"
   save_state 1
-  info "试用网关已就绪。启动菜单栏应用：./run-unione start"
+  info "$(T "试用网关已就绪。启动菜单栏应用：./run-unione start" "The trial gateway is ready. Start the menu bar app with: ./run-unione start")"
 }
 
 do_uninstall() {
   if [ -d "$DATA_DIR" ]; then
-    info "卸载试用网关容器（保留数据 ${DATA_DIR}）"
+    info "$(T "卸载试用网关容器（保留数据 ${DATA_DIR}）" "Uninstalling the trial gateway containers (keeping data ${DATA_DIR})")"
     # 停掉从 dist 启动的菜单栏应用，避免它继续看护控制服务
     pkill -f "$DIST_APP/Contents/MacOS/UniOne" 2>/dev/null || true
     # 无终端时 unione uninstall 不询问、保留数据
-    "$UNIONE_BIN" uninstall < /dev/null || warn "卸载容器未完全成功，详情见上方输出"
+    "$UNIONE_BIN" uninstall < /dev/null || warn "$(T "卸载容器未完全成功，详情见上方输出" "The container uninstall did not fully succeed; see the output above")"
   else
-    warn "试用数据目录不存在，跳过卸载容器：$DATA_DIR"
+    warn "$(T "试用数据目录不存在，跳过卸载容器：$DATA_DIR" "The trial data directory does not exist; skipping the container uninstall: $DATA_DIR")"
   fi
   save_state 0
 }
 
 do_uninstall_all() {
   do_uninstall
-  info "删除试用数据目录 $DATA_DIR"
+  info "$(T "删除试用数据目录 $DATA_DIR" "Deleting the trial data directory $DATA_DIR")"
   safe_rm "$DATA_DIR"
   rm -f "$STATE_FILE"
 }
 
 do_status() {
-  echo "试用数据目录：$DATA_DIR $( [ -d "$DATA_DIR" ] && echo '（存在）' || echo '（不存在）' )"
-  echo "菜单栏应用：  $( [ -d "$DIST_APP" ] && echo "已编译 $DIST_APP" || echo '未编译（./install -b）' )"
+  echo "$(T "试用数据目录：" "Trial data directory: ")$DATA_DIR $( [ -d "$DATA_DIR" ] && T '（存在）' '(exists)' || T '（不存在）' '(missing)' )"
+  echo "$(T "菜单栏应用：  " "Menu bar app:  ")$( [ -d "$DIST_APP" ] && echo "$(T "已编译 " "built ")$DIST_APP" || T '未编译（./install -b）' 'not built (./install -b)' )"
   if pgrep -f "$DIST_APP/Contents/MacOS/UniOne" >/dev/null 2>&1; then
-    echo "菜单栏应用进程：运行中"
+    echo "$(T "菜单栏应用进程：运行中" "Menu bar app process: running")"
   else
-    echo "菜单栏应用进程：未运行"
+    echo "$(T "菜单栏应用进程：未运行" "Menu bar app process: not running")"
   fi
-  [ -d "$DATA_DIR" ] && { echo "网关状态："; "$UNIONE_BIN" status || true; }
+  [ -d "$DATA_DIR" ] && { echo "$(T "网关状态：" "Gateway status:")"; "$UNIONE_BIN" status || true; }
   return 0
 }
 
@@ -273,10 +334,10 @@ while [ $i -lt ${#ACTIONS} ]; do
     b) do_build ;;
     c) do_clean ;;
     i|I) do_install ;;
-    r) confirm "将卸载并重装试用网关（保留数据）" || die "已取消"; do_uninstall; do_install ;;
-    R) confirm "将删除试用数据目录 $DATA_DIR 并全部重装" strong || die "已取消"; do_uninstall_all; do_install ;;
-    u) confirm "将卸载试用网关容器（保留数据）" || die "已取消"; do_uninstall ;;
-    U) confirm "将卸载试用网关并删除试用数据目录 $DATA_DIR" strong || die "已取消"; do_uninstall_all ;;
+    r) confirm "$(T "将卸载并重装试用网关（保留数据）" "This will uninstall and reinstall the trial gateway (keeping data)")" || die "$(T "已取消" "Cancelled")"; do_uninstall; do_install ;;
+    R) confirm "$(T "将删除试用数据目录 $DATA_DIR 并全部重装" "This will delete the trial data directory $DATA_DIR and reinstall everything")" strong || die "$(T "已取消" "Cancelled")"; do_uninstall_all; do_install ;;
+    u) confirm "$(T "将卸载试用网关容器（保留数据）" "This will uninstall the trial gateway containers (keeping data)")" || die "$(T "已取消" "Cancelled")"; do_uninstall ;;
+    U) confirm "$(T "将卸载试用网关并删除试用数据目录 $DATA_DIR" "This will uninstall the trial gateway and delete the trial data directory $DATA_DIR")" strong || die "$(T "已取消" "Cancelled")"; do_uninstall_all ;;
     s) do_status ;;
   esac
 done

@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from .i18n import localize, t
+
 import os
 from datetime import datetime, timezone
 from typing import Iterable
@@ -32,15 +34,26 @@ except ImportError:  # pragma: no cover - 兜底：与 table._width 同规则
 
 RESET = "\033[0m"
 COLORS = {"green": "\033[32m", "red": "\033[31m", "gray": "\033[90m", "yellow": "\033[33m"}
-STATE_TEXT = {"available": "可用", "unavailable": "不可用", "unknown": "未检测"}
+class _TextMap(dict):
+    """取值时按当前语言翻译的映射（值是中文原文，``[]``/``get`` 返回译文）。"""
+
+    def __getitem__(self, key):
+        return t(super().__getitem__(key))
+
+    def get(self, key, default=None):
+        value = super().get(key)
+        return default if value is None else t(value)
+
+
+STATE_TEXT = _TextMap({"available": "可用", "unavailable": "不可用", "unknown": "未检测"})
 STATE_COLOR = {"available": "green", "unavailable": "red", "unknown": "gray"}
 # 三种具体协议；旧值 openai 视同 Chat。
 PROTOCOL_TEXT = {"anthropic": "Anthropic", "openai-chat": "OpenAI Chat", "openai-responses": "OpenAI Responses",
                  "openai": "OpenAI Chat"}
-POLICY_TEXT = {"sequential": "顺序", "random": "随机"}
-SERVICE_STATE_TEXT = {"running": "运行中", "stopped": "已停止", "starting": "启动中", "error": "不健康",
-                      "not_installed": "未安装", "docker_down": "Docker 未运行"}
-MONITOR_STALE_TEXT = "监测未运行，状态可能过期"
+POLICY_TEXT = _TextMap({"sequential": "顺序", "random": "随机"})
+SERVICE_STATE_TEXT = _TextMap({"running": "运行中", "stopped": "已停止", "starting": "启动中", "error": "不健康",
+                               "not_installed": "未安装", "docker_down": "Docker 未运行"})
+MONITOR_STALE_TEXT = "监测未运行，状态可能过期"   # 使用处经 t() 翻译
 
 
 def use_color(stream, environ: dict | None = None) -> bool:
@@ -106,11 +119,11 @@ def build_view(config: dict, health_doc: dict) -> list[dict]:
             effective = model["enabled"] and provider["enabled"]
             notes = []
             if state == "unavailable":
-                reason = f"不可用：{record.get('reason') or '原因未知'}"
+                reason = t("不可用：{reason}", reason=localize(record.get('reason') or '') or t('原因未知'))
                 stamp = local_hhmm(record.get("since"))
                 notes.append(f"{reason} {stamp}".rstrip())
             if not effective:
-                notes.append("已停用")
+                notes.append(t("已停用"))
             else:
                 total += 1
                 available += 0 if state == "unavailable" else 1
@@ -143,7 +156,7 @@ def service_lines(view: list[dict], color: bool, only_service: str | None = None
     lines: list[str] = []
     for group in groups:
         total, avail = group["total"], group["available"]
-        summary = f"{avail}/{total} 可用"
+        summary = t("{avail}/{total} 可用", avail=avail, total=total)
         if color:
             tone = "gray" if total == 0 else ("red" if avail == 0 else "green")
             summary = f"{paint('○' if tone == 'gray' else '●', tone, True)} {summary}"
@@ -169,14 +182,14 @@ def status_lines(state: str, port: int, policy: str, view: list[dict], pending: 
     """
     lines: list[str] = []
     if monitor_stale:
-        lines.append(paint(MONITOR_STALE_TEXT, "yellow", color))
+        lines.append(paint(t(MONITOR_STALE_TEXT), "yellow", color))
     state_text = SERVICE_STATE_TEXT.get(state, state)
-    lines.append(f"UniOne  {state_text}  端口 {port}  策略 {POLICY_TEXT.get(policy, policy)}")
+    lines.append(t("UniOne  {state_text}  端口 {port}  策略 {policy}", state_text=state_text, port=port, policy=POLICY_TEXT.get(policy, policy)))
     lines.append("")
     lines.extend(service_lines(view, color))
     if pending:
         lines.append("")
-        lines.append(f"{pending} 个待确认，请在设置页确认")
+        lines.append(t("{pending} 个待确认，请在设置页确认", pending=pending))
     return lines
 
 
@@ -191,11 +204,11 @@ def test_lines(rows: Iterable[dict], color: bool) -> list[str]:
     items = list(rows)
     name_w = max([display_width(r["name"]) for r in items] or [1])
     prov_w = max([display_width(r["provider"]) for r in items] or [1])
-    res_w = display_width("不可用")
+    res_w = display_width(t("不可用"))
     reason_w = max([display_width(r["reason"] or "") for r in items] or [0])
     lines = []
     for row in items:
-        text = "可用" if row["ok"] else "不可用"
+        text = t("可用") if row["ok"] else t("不可用")
         shown = paint(text, "green" if row["ok"] else "red", color) + " " * (res_w - display_width(text))
         cells = [pad(row["name"], name_w), pad(row["provider"], prov_w), shown,
                  pad(row["reason"] or "-", max(reason_w, 1)), f"{row['ms']}ms"]
@@ -229,7 +242,7 @@ def log_fields(row: dict, clean=lambda v: v) -> list[str]:
     ms = row.get("ms")
     return [local_datetime(row.get("ts")), clean(row.get("service") or "-"), clean(row.get("model_name") or "-"),
             clean(row.get("protocol") or "-"), f"{num(row.get('tokens_in'))}/{num(row.get('tokens_out'))}",
-            "-" if ms is None or isinstance(ms, bool) else f"{ms}ms", "成功" if row.get("ok") else "失败"]
+            "-" if ms is None or isinstance(ms, bool) else f"{ms}ms", t("成功") if row.get("ok") else t("失败")]
 
 
 def log_line(fields: list[str], widths: tuple[int, int, int] = (10, 16, 16)) -> str:

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+from unione_core.i18n import t
+
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,7 +92,7 @@ class Context:
         """不写入时的 expected_revision 检查（无操作分支用）；返回当前配置。"""
         config = self.config()
         if expected is not None and expected != config["revision"]:
-            raise ApiError(409, "conflict", "配置已在别处更新，请刷新后重试")
+            raise ApiError(409, "conflict", t("配置已在别处更新，请刷新后重试"))
         return config
 
 
@@ -117,11 +119,11 @@ def pop_expected(body: dict, request: Request) -> int | None:
             try:
                 raw = int(raw)
             except ValueError:
-                raise invalid("expected_revision 必须是整数", "expected_revision") from None
+                raise invalid(t("expected_revision 必须是整数"), "expected_revision") from None
     if raw is None:
         return None
     if type(raw) is not int or raw < 0:
-        raise invalid("expected_revision 必须是非负整数", "expected_revision")
+        raise invalid(t("expected_revision 必须是非负整数"), "expected_revision")
     return raw
 
 

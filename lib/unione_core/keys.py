@@ -13,6 +13,8 @@ The snippets module owns value generation, format messaging and masked display; 
 
 from __future__ import annotations
 
+from .i18n import t
+
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -149,13 +151,13 @@ def rotate(new_value: str, home: str | os.PathLike[str] | None = None,
         store.ConflictError: Another reconcile held the lock for over 30 s.
     """
     if not isinstance(new_value, str) or not new_value.startswith("sk-") or len(new_value) < 16:
-        raise models.ValidationError("访问密钥必须以 sk- 开头且长度不少于 16 位")
+        raise models.ValidationError(t("访问密钥必须以 sk- 开头且长度不少于 16 位"))
     root = store.home_path(home)
     store._ensure_layout(root)
     with store._file_lock(root / "run" / "sync.lock", ROTATE_LOCK_TIMEOUT):
         client = client or LiteLLMClient.from_home(root)
         if not client.readiness():
-            raise GatewayUnavailable("网关未就绪，未做任何修改")
+            raise GatewayUnavailable(t("网关未就绪，未做任何修改"))
         config_doc, secret_doc = store._read_pair(root)
         revision_before = config_doc["revision"]
         access = secret_doc.get("access") or {}

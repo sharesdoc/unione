@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from unione_core.i18n import localize, t
+
 import copy
 import logging
 import re
@@ -40,18 +42,18 @@ def check_unknown(body: dict, allowed: set[str]) -> None:
     """请求体含契约外字段时 422（防止偷塞 review 等内部字段）。"""
     extra = sorted(set(body) - allowed)
     if extra:
-        raise invalid(f"不支持的字段：{extra[0]}", extra[0])
+        raise invalid(t("不支持的字段：{field}", field=extra[0]), extra[0])
 
 
 def need_str(body: dict, field: str, required: bool = True) -> str | None:
     """取非空字符串字段；必填缺失或类型不符 422。"""
     if field not in body or body[field] is None:
         if required:
-            raise invalid(f"缺少必填字段 {field}", field)
+            raise invalid(t("缺少必填字段 {field}", field=field), field)
         return None
     value = body[field]
     if not isinstance(value, str) or not value.strip():
-        raise invalid(f"{field} 必须是非空字符串", field)
+        raise invalid(t("{field} 必须是非空字符串", field=field), field)
     return value
 
 
@@ -60,14 +62,14 @@ def need_bool(body: dict, field: str) -> bool | None:
     if field not in body or body[field] is None:
         return None
     if type(body[field]) is not bool:
-        raise invalid(f"{field} 必须是布尔值", field)
+        raise invalid(t("{field} 必须是布尔值", field=field), field)
     return body[field]
 
 
 def check_provider_name(name: str) -> str:
     """供应商名须匹配 ``[a-z0-9_-]{1,32}``。"""
     if not PROVIDER_NAME.fullmatch(name):
-        raise invalid("供应商名只能由小写字母、数字、下划线、连字符组成，长度 1~32", "name")
+        raise invalid(t("供应商名只能由小写字母、数字、下划线、连字符组成，长度 1~32"), "name")
     return name
 
 
@@ -84,8 +86,8 @@ def check_protocol(value: object, allow_auto: bool = False) -> str:
     if allow_auto and value == AUTO_PROTOCOL:
         return AUTO_PROTOCOL
     if not isinstance(value, str) or models.canonical_protocol(value) not in PROTOCOLS:
-        raise invalid("协议必须是 auto、anthropic、openai-chat 或 openai-responses" if allow_auto
-                      else "协议必须是 anthropic、openai-chat 或 openai-responses", "protocol")
+        raise invalid(t("协议必须是 auto、anthropic、openai-chat 或 openai-responses") if allow_auto
+                      else t("协议必须是 anthropic、openai-chat 或 openai-responses"), "protocol")
     return models.canonical_protocol(value)
 
 
@@ -119,7 +121,7 @@ def resolve_protocol(base_url: str, api_key: str, requested: object) -> str:
         return protocol
     found, kind = probe.discover_protocol(base_url, api_key)   # Anthropic 鉴权写法未知：内部逐种试
     if found is None:
-        raise ApiError(422, "protocol_undetected", _DISCOVER_FAIL.get(kind or "", _DISCOVER_FAIL["not_found"]), "protocol")
+        raise ApiError(422, "protocol_undetected", t(_DISCOVER_FAIL.get(kind or "", _DISCOVER_FAIL["not_found"])), "protocol")
     return found
 
 
@@ -128,7 +130,7 @@ def check_base_url(value: str) -> str:
     try:
         return normalize_url(value)
     except models.ValidationError as exc:
-        raise invalid(f"访问地址非法：{exc}", "base_url") from None
+        raise invalid(t("访问地址非法：{reason}", reason=exc), "base_url") from None
 
 
 def default_params(protocol: str) -> dict:
@@ -146,22 +148,23 @@ def merge_params(protocol: str, current: dict, patch: object) -> dict:
         ApiError: patch 不是对象、键与协议不符、取值非法（422 invalid，field=params.<键>）。
     """
     if not isinstance(patch, dict):
-        raise invalid("params 必须是对象", "params")
+        raise invalid(t("params 必须是对象"), "params")
     allowed = set(default_params(protocol))
     result = dict(current)
     for key, value in patch.items():
         if key not in allowed:
-            raise invalid(f"参数 {key} 与供应商协议 {protocol} 不符", f"params.{key}")
+            raise invalid(t("参数 {key} 与供应商协议 {protocol} 不符", key=key, protocol=protocol), f"params.{key}")
         if key == CHAT_PARAM:
             if value is None:
                 value = True
             elif type(value) is not bool:
-                raise invalid(f"{key} 必须是布尔值", f"params.{key}")
+                raise invalid(t("{key} 必须是布尔值", key=key), f"params.{key}")
         elif value is not None:
             limit = (1, 3600) if key == "timeout_seconds" else (1, None)
             if type(value) is not int or value < limit[0] or (limit[1] is not None and value > limit[1]):
-                raise invalid(f"{key} 必须是 {limit[0]}"
-                              + (f"~{limit[1]}" if limit[1] else " 以上") + " 的整数", f"params.{key}")
+                message = (t("{key} 必须是 {low}~{high} 的整数", key=key, low=limit[0], high=limit[1]) if limit[1]
+                           else t("{key} 必须是 {low} 以上 的整数", key=key, low=limit[0]))
+                raise invalid(message, f"params.{key}")
         result[key] = value
     return result
 
@@ -169,7 +172,7 @@ def merge_params(protocol: str, current: dict, patch: object) -> dict:
 def check_model_name(name: str) -> str:
     """大模型名：非空，且不能以 ``[1m]`` 结尾；冒号原样保留。"""
     if name.endswith("[1m]"):
-        raise invalid("大模型名不能以 [1m] 结尾", "name")
+        raise invalid(t("大模型名不能以 [1m] 结尾"), "name")
     return name
 
 
@@ -180,7 +183,7 @@ def find_provider(config: dict, provider_id: str) -> dict:
     for provider in config["providers"]:
         if provider["id"] == provider_id:
             return provider
-    raise not_found("供应商不存在")
+    raise not_found(t("供应商不存在"))
 
 
 def find_model(config: dict, model_id: str) -> dict:
@@ -188,7 +191,7 @@ def find_model(config: dict, model_id: str) -> dict:
     for model in config["models"]:
         if model["id"] == model_id:
             return model
-    raise not_found("大模型不存在")
+    raise not_found(t("大模型不存在"))
 
 
 def _new_id(prefix: str, nbytes: int, used: set[str]) -> str:
@@ -238,9 +241,9 @@ def mutate_add_provider(body: dict, out: dict) -> Callable[[dict, dict], None]:
 
     def mutate(config: dict, secret_doc: dict) -> None:
         if any(p["name"] == name for p in config["providers"]):
-            raise invalid("供应商名已存在", "name")
+            raise invalid(t("供应商名已存在"), "name")
         if _identity_taken(config, secret_doc, key, api_key):
-            raise ApiError(422, "duplicate_address", "该供应商已存在（访问地址与密钥都相同）", "base_url")
+            raise ApiError(422, "duplicate_address", t("该供应商已存在（访问地址与密钥都相同）"), "base_url")
         provider_id = _new_id("p_", 4, {p["id"] for p in config["providers"]})
         now = utc_now()
         config["providers"].append({
@@ -268,21 +271,21 @@ def mutate_edit_provider(provider_id: str, body: dict) -> Callable[[dict, dict],
         check_provider_name(name)
     key = check_base_url(base_url) if base_url is not None else None
     if all(v is None for v in (name, base_url, api_key, protocol, enabled)):
-        raise invalid("没有可修改的字段")
+        raise invalid(t("没有可修改的字段"))
 
     def mutate(config: dict, secret_doc: dict) -> None:
         provider = find_provider(config, provider_id)
         old_name, old_url = provider["name"], provider["base_url"]   # 判断是否要记名称锚定
         if name is not None:
             if any(p["name"] == name for p in config["providers"] if p["id"] != provider_id):
-                raise invalid("供应商名已存在", "name")
+                raise invalid(t("供应商名已存在"), "name")
             provider["name"] = name
         if base_url is not None or api_key is not None:
             # 用编辑后的最终地址与密钥判重
             final_key = key if base_url is not None else normalize_url(provider["base_url"])
             final_secret = api_key if api_key is not None else (secret_doc["providers"].get(provider_id) or {}).get("api_key")
             if _identity_taken(config, secret_doc, final_key, final_secret, provider_id):
-                raise ApiError(422, "duplicate_address", "该供应商已存在（访问地址与密钥都相同）", "base_url")
+                raise ApiError(422, "duplicate_address", t("该供应商已存在（访问地址与密钥都相同）"), "base_url")
         if base_url is not None:
             if base_url != provider["base_url"]:   # 地址变了，旧的检测结果作废，保存后重新检测
                 provider["protocols"] = models.default_protocols(provider["protocol"], base_url)
@@ -366,12 +369,12 @@ def mutate_add_model(body: dict, out: dict) -> Callable[[dict, dict], None]:
     patch = body.get("params")
     enabled = need_bool(body, "enabled")
     if patch is not None and not isinstance(patch, dict):
-        raise invalid("params 必须是对象", "params")
+        raise invalid(t("params 必须是对象"), "params")
 
     def mutate(config: dict, _secret_doc: dict) -> None:
         provider = find_provider(config, provider_id)
         if any(m["provider_id"] == provider_id and m["name"] == name for m in config["models"]):
-            raise invalid("同一供应商下大模型名已存在", "name")
+            raise invalid(t("同一供应商下大模型名已存在"), "name")
         if provider["review"] != "confirmed":
             # 供应商与手工新增的模型一并保存为已确认
             provider["review"] = "confirmed"
@@ -432,9 +435,9 @@ def mutate_edit_model(model_id: str, body: dict) -> Callable[[dict, dict], None]
     if name is not None:
         check_model_name(name)
     if patch is not None and not isinstance(patch, dict):
-        raise invalid("params 必须是对象", "params")
+        raise invalid(t("params 必须是对象"), "params")
     if name is None and enabled is None and patch is None:
-        raise invalid("没有可修改的字段")
+        raise invalid(t("没有可修改的字段"))
 
     def mutate(config: dict, _secret_doc: dict) -> None:
         model = find_model(config, model_id)
@@ -442,7 +445,7 @@ def mutate_edit_model(model_id: str, body: dict) -> Callable[[dict, dict], None]
         if name is not None:
             if any(m["provider_id"] == model["provider_id"] and m["name"] == name
                    for m in config["models"] if m["id"] != model_id):
-                raise invalid("同一供应商下大模型名已存在", "name")
+                raise invalid(t("同一供应商下大模型名已存在"), "name")
             if name != model["name"]:
                 model.pop("protocols", None)   # 改了模型名，旧的模型级协议结果作废
             model["name"] = name
@@ -470,7 +473,7 @@ def mutate_delete_model(model_id: str) -> Callable[[dict, dict], None]:
 def check_service(name: str) -> str:
     """大模型服务名须是四个固定值之一，否则 404。"""
     if name not in SERVICE_NAMES:
-        raise not_found("大模型服务名不存在")
+        raise not_found(t("大模型服务名不存在"))
     return name
 
 
@@ -491,11 +494,11 @@ def mutate_members(name: str, members: list[str]) -> Callable[[dict], None]:
     """ 整体替换某大模型服务的成员（顺序即路由顺序）。"""
     def mutate(config: dict) -> None:
         if len(set(members)) != len(members):
-            raise invalid("成员含重复的大模型", "members")
+            raise invalid(t("成员含重复的大模型"), "members")
         known = confirmed_ids(config)
         for model_id in members:
             if model_id not in known:
-                raise invalid("成员必须是已存在的大模型", "members")  #
+                raise invalid(t("成员必须是已存在的大模型"), "members")  #
         config["routes"][name] = list(members)
 
     return mutate
@@ -509,7 +512,7 @@ def reorder_pin(config: dict, name: str, model_id: str) -> list[str] | None:
     """
     members = config["routes"][name]
     if model_id not in members:
-        raise not_found("该大模型不在此大模型服务下")
+        raise not_found(t("该大模型不在此大模型服务下"))
     if members[0] == model_id:
         return None
     return [model_id] + [m for m in members if m != model_id]
@@ -523,14 +526,14 @@ def append_member(config: dict, name: str, model_id: str) -> list[str]:
     """
     find_model(config, model_id)  # 不再要求“已确认”，仅要求存在
     if model_id in config["routes"][name]:
-        raise ApiError(422, "duplicate_member", "该大模型已在此大模型服务下", "model_id")
+        raise ApiError(422, "duplicate_member", t("该大模型已在此大模型服务下"), "model_id")
     return config["routes"][name] + [model_id]
 
 
 def remove_member(config: dict, name: str, model_id: str) -> list[str]:
     """ 返回移除后的成员顺序；不在其中 404。"""
     if model_id not in config["routes"][name]:
-        raise not_found("该大模型不在此大模型服务下")
+        raise not_found(t("该大模型不在此大模型服务下"))
     return [m for m in config["routes"][name] if m != model_id]
 
 
@@ -544,7 +547,7 @@ def health_view(health_doc: dict, model_id: str, detail: bool = False) -> dict:
     entry = (health_doc.get("models") or {}).get(model_id) or {}
     # 新增可选 detail（供应商报错摘要，已遮密钥）；旧数据没有该字段按空串。
     text = entry.get("detail")   # 注意：形参 detail 是“是否带时间字段”，不能与这里同名
-    view = {"state": entry.get("state", "unknown"), "reason": entry.get("reason") or "",
+    view = {"state": entry.get("state", "unknown"), "reason": localize(entry.get("reason") or ""),
             "reason_kind": entry.get("reason_kind"), "since": entry.get("since"),
             "detail": text if isinstance(text, str) else ""}
     if detail:
@@ -578,7 +581,7 @@ def model_unavailable_events(health_doc: dict, within_seconds: float = 300.0, li
             continue
         out.append({"id": f"mu:{item['id']}", "kind": "model_unavailable", "ts": item.get("ts"), "service": "",
                     "provider": str(item.get("provider") or ""), "model": str(item.get("model") or ""),
-                    "detail": str(item.get("detail") or ""), "reason": str(item.get("reason") or "")})
+                    "detail": str(item.get("detail") or ""), "reason": localize(str(item.get("reason") or ""))})
     return out[-limit:]
 
 
@@ -893,21 +896,21 @@ def _import_params(protocol: str, base: dict, given: object) -> dict:
     if given is None:
         return result
     if not isinstance(given, dict):
-        raise ValueError("params 不是对象")
+        raise ValueError(t("params 不是对象"))
     for field in ("context_tokens", "max_output_tokens"):
         if field in given:
             value = given[field]
             if value is not None and (type(value) is not int or value < 1):
-                raise ValueError(f"{field} 必须为正整数或空")
+                raise ValueError(t("{field} 必须为正整数或空", field=field))
             result[field] = value
     if "timeout_seconds" in given:
         value = given["timeout_seconds"]
         if value is not None and (type(value) is not int or not 1 <= value <= 3600):
-            raise ValueError("timeout_seconds 必须在 1~3600 之间或为空")
+            raise ValueError(t("timeout_seconds 必须在 1~3600 之间或为空"))
         result["timeout_seconds"] = value
     if CHAT_PARAM in result and CHAT_PARAM in given:
         if type(given[CHAT_PARAM]) is not bool:
-            raise ValueError(f"{CHAT_PARAM} 必须为布尔值")
+            raise ValueError(t("{CHAT_PARAM} 必须为布尔值", CHAT_PARAM=CHAT_PARAM))
         result[CHAT_PARAM] = given[CHAT_PARAM]
     return result
 
@@ -925,14 +928,14 @@ def check_import_doc(doc: object) -> list:
         ApiError: 422 invalid（格式或版本不对）。
     """
     if not isinstance(doc, dict) or doc.get("format") != EXPORT_FORMAT:
-        raise invalid("不是 UniOne 导出的模型配置文件")
+        raise invalid(t("不是 UniOne 导出的模型配置文件"))
     if doc.get("version") != EXPORT_VERSION:
-        raise invalid(f"不支持的文件版本：{doc.get('version')!r}")
+        raise invalid(t("不支持的文件版本：{version!r}", version=doc.get('version')))
     providers = doc.get("providers")
     if not isinstance(providers, list):
-        raise invalid("文件缺少 providers 列表")
+        raise invalid(t("文件缺少 providers 列表"))
     if len(providers) > IMPORT_MAX_PROVIDERS:
-        raise invalid(f"供应商超过 {IMPORT_MAX_PROVIDERS} 个，文件可能不对")
+        raise invalid(t("供应商超过 {IMPORT_MAX_PROVIDERS} 个，文件可能不对", IMPORT_MAX_PROVIDERS=IMPORT_MAX_PROVIDERS))
     return providers
 
 
@@ -965,38 +968,38 @@ def mutate_import(entries: list, out: dict) -> Callable[[dict, dict], None]:
             report["skipped"].append({"item": item, "reason": reason})
 
         for index, entry in enumerate(entries, 1):
-            label = f"第 {index} 个供应商"
+            label = t("第 {index} 个供应商", index=index)
             if not isinstance(entry, dict):
-                skip(label, "不是对象")
+                skip(label, t("不是对象"))
                 continue
-            label = f"供应商 {entry.get('name')}" if isinstance(entry.get("name"), str) and entry.get("name") else label
+            label = t("供应商 {name}", name=entry.get('name')) if isinstance(entry.get("name"), str) and entry.get("name") else label
             base_url, api_key = entry.get("base_url"), entry.get("api_key")
             try:
                 url_key = normalize_url(base_url)
             except models.ValidationError:
-                skip(label, "访问地址非法")
+                skip(label, t("访问地址非法"))
                 continue
             if len(base_url) > IMPORT_MAX_URL:
-                skip(label, "访问地址过长")
+                skip(label, t("访问地址过长"))
                 continue
             if tool_detectors.is_self_url(base_url, self_ports):   # 与扫描一致：不导入指向自己的地址，以免自己调自己
-                skip(label, "指向 UniOne 自己的网关")
+                skip(label, t("指向 UniOne 自己的网关"))
                 continue
             if not isinstance(api_key, str) or not api_key.strip():
-                skip(label, "缺少密钥")
+                skip(label, t("缺少密钥"))
                 continue
             if len(api_key) > IMPORT_MAX_KEY:
-                skip(label, "密钥过长")
+                skip(label, t("密钥过长"))
                 continue
             if "enabled" in entry and not isinstance(entry["enabled"], bool):
-                skip(label, "enabled 必须为 true 或 false")
+                skip(label, t("enabled 必须为 true 或 false"))
                 continue
             provider = by_ident.get((url_key, api_key))
             if provider is None:
                 try:
                     protocol = check_protocol(entry.get("protocol"))
                 except ApiError:
-                    skip(label, "协议非法")
+                    skip(label, t("协议非法"))
                     continue
                 style = entry.get("auth_style") if entry.get("auth_style") in models.AUTH_STYLES else probe.DEFAULT_AUTH_STYLE
                 if protocol != "anthropic":
@@ -1020,18 +1023,18 @@ def mutate_import(entries: list, out: dict) -> Callable[[dict, dict], None]:
             existing = {m["name"]: m for m in config["models"] if m["provider_id"] == provider["id"]}
             model_entries = entry.get("models") or []
             if not isinstance(model_entries, list):
-                skip(f"{label} 的大模型", "models 不是列表，大模型未导入")
+                skip(t("{label} 的大模型", label=label), t("models 不是列表，大模型未导入"))
                 continue
             if len(model_entries) > IMPORT_MAX_MODELS:
-                skip(f"{label} 的大模型", f"超过 {IMPORT_MAX_MODELS} 个，大模型未导入")
+                skip(t("{label} 的大模型", label=label), t("超过 {IMPORT_MAX_MODELS} 个，大模型未导入", IMPORT_MAX_MODELS=IMPORT_MAX_MODELS))
                 continue
             for item in model_entries:
                 name = item.get("name") if isinstance(item, dict) else None
                 if not isinstance(name, str) or not name.strip() or name.endswith("[1m]") or len(name) > IMPORT_MAX_MODEL_NAME:
-                    skip(f"{label} 的大模型", "名字非法")
+                    skip(t("{label} 的大模型", label=label), t("名字非法"))
                     continue
                 if "enabled" in item and not isinstance(item["enabled"], bool):
-                    skip(f"{label} / {name}", "enabled 必须为 true 或 false")
+                    skip(f"{label} / {name}", t("enabled 必须为 true 或 false"))
                     continue
                 model = existing.get(name)
                 try:

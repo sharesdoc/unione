@@ -26,6 +26,8 @@ failed          plist 写入或 launchctl 失败（信息已脱敏）           
 
 from __future__ import annotations
 
+from .i18n import t
+
 import os
 import plistlib
 import subprocess
@@ -66,7 +68,7 @@ def is_supported() -> bool:
 def _require_supported() -> None:
     """非 macOS 抛 ``unsupported``（“本平台不支持”）。"""
     if not is_supported():
-        raise AutostartError("unsupported", "本平台不支持开机自启（仅 macOS）")
+        raise AutostartError("unsupported", t("本平台不支持开机自启（仅 macOS）"))
 
 
 def launch_agents_dir() -> Path:
@@ -110,12 +112,12 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(args, capture_output=True, text=True, timeout=LAUNCHCTL_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise AutostartError("failed", "执行 launchctl 失败：" + redact(exc)) from exc
+        raise AutostartError("failed", t("执行 launchctl 失败：") + redact(exc)) from exc
 
 
 def _safe(done: subprocess.CompletedProcess) -> str:
     """取 launchctl 输出末尾并脱敏，供错误信息使用。"""
-    return redact((done.stderr or done.stdout or "").strip(), limit=300) or f"退出码 {done.returncode}"
+    return redact((done.stderr or done.stdout or "").strip(), limit=300) or t("退出码 {returncode}", returncode=done.returncode)
 
 
 def is_loaded() -> bool:
@@ -129,14 +131,14 @@ def _bootout() -> None:
     """卸载登录项；未加载视为成功（幂等），其它失败抛 ``failed``。"""
     done = _run([LAUNCHCTL, "bootout", f"{_domain()}/{LABEL}"])
     if done.returncode != 0 and is_loaded():
-        raise AutostartError("failed", "launchctl bootout 失败：" + _safe(done))
+        raise AutostartError("failed", t("launchctl bootout 失败：") + _safe(done))
 
 
 def _bootstrap(plist: Path) -> None:
     """加载登录项；已加载视为成功（幂等），其它失败抛 ``failed``。"""
     done = _run([LAUNCHCTL, "bootstrap", _domain(), str(plist)])
     if done.returncode != 0 and not is_loaded():
-        raise AutostartError("failed", "launchctl bootstrap 失败：" + _safe(done))
+        raise AutostartError("failed", t("launchctl bootstrap 失败：") + _safe(done))
 
 
 # --------------------------------------------------------------------------- 登录项（不碰配置）
@@ -166,7 +168,7 @@ def install_login_item(launch_agents: str | os.PathLike[str] | None = None,
     _require_supported()
     target = Path(app) if app is not None else app_path()
     if not target.exists():
-        raise AutostartError("not_installed", "UniOne.app 未安装，请先执行 unione install")
+        raise AutostartError("not_installed", t("UniOne.app 未安装，请先执行 unione install"))
     path = plist_path(launch_agents)
     # 记下原 plist 内容与加载状态，bootstrap 失败时据此还原，避免残留一个下次登录就会拉起的 plist。
     try:
@@ -185,7 +187,7 @@ def install_login_item(launch_agents: str | os.PathLike[str] | None = None,
             Path(tmp).unlink(missing_ok=True)
             raise
     except OSError as exc:
-        raise AutostartError("failed", "写入登录项失败：" + redact(exc)) from exc
+        raise AutostartError("failed", t("写入登录项失败：") + redact(exc)) from exc
     was_loaded = is_loaded()
     try:
         if was_loaded:
@@ -222,7 +224,7 @@ def remove_login_item(launch_agents: str | os.PathLike[str] | None = None) -> No
     try:
         plist_path(launch_agents).unlink(missing_ok=True)
     except OSError as exc:
-        raise AutostartError("failed", "删除登录项失败：" + redact(exc)) from exc
+        raise AutostartError("failed", t("删除登录项失败：") + redact(exc)) from exc
 
 
 # --------------------------------------------------------------------------- 开关（设置页与命令行共用）

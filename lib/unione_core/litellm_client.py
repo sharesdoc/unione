@@ -9,6 +9,8 @@ Only the standard library is used .
 
 from __future__ import annotations
 
+from .i18n import t
+
 import json
 import os
 import time
@@ -125,7 +127,7 @@ class LiteLLMClient:
         port = int(store.read(root)["settings"]["port"])
         master = read_env_value(root / "gateway" / ".env", MASTER_KEY_VAR)
         if not master:
-            raise MasterKeyMissing("未找到主密钥，请检查 gateway/.env", 401)
+            raise MasterKeyMissing(t("未找到主密钥，请检查 gateway/.env"), 401)
         return cls(f"http://127.0.0.1:{port}", master, **options)
 
     # ------------------------------------------------------------------ transport
@@ -169,15 +171,15 @@ class LiteLLMClient:
                 # 截断统一放在掩码已完整的最后一步（sync.py 的 redact(exc, masks)）。
                 text = redact(self._error_text(exc), [self._key], limit=None)
                 if status == 401:
-                    raise AuthError("主密钥被网关拒绝，请检查 gateway/.env", 401) from None
+                    raise AuthError(t("主密钥被网关拒绝，请检查 gateway/.env"), 401) from None
                 if status in _UNAVAILABLE_STATUS:
-                    last = GatewayUnavailable(f"网关暂不可用 (HTTP {status})", status)
+                    last = GatewayUnavailable(t("网关暂不可用 (HTTP {status})", status=status), status)
                 elif status >= 500:
-                    last = ApiError(f"网关内部错误 (HTTP {status}): {text}", status)
+                    last = ApiError(t("网关内部错误 (HTTP {status}): {text}", status=status, text=text), status)
                 else:
-                    raise ApiError(f"网关拒绝请求 (HTTP {status}): {text}", status) from None
+                    raise ApiError(t("网关拒绝请求 (HTTP {status}): {text}", status=status, text=text), status) from None
             except (urllib.error.URLError, TimeoutError, ConnectionError, OSError):
-                last = GatewayUnavailable("无法连接网关（容器未运行或未就绪）")
+                last = GatewayUnavailable(t("无法连接网关（容器未运行或未就绪）"))
         assert last is not None
         raise last
 

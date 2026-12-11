@@ -20,6 +20,8 @@ failed          其它失败 (已脱敏)                                  exit 1
 
 from __future__ import annotations
 
+from .i18n import join_list, t
+
 import importlib
 import inspect
 import os
@@ -89,7 +91,7 @@ def _settings(home: str | os.PathLike[str] | None) -> dict:
 def _ensure_docker() -> None:
     """Raise ``docker_down`` unless ``docker info`` answers within 5 seconds."""
     if not dockerx.docker_running():
-        raise LifecycleError("docker_down", "Docker 未运行")
+        raise LifecycleError("docker_down", t("Docker 未运行"))
 
 
 def _heal_port(home: str | os.PathLike[str] | None) -> bool:
@@ -135,13 +137,13 @@ def _target(home: str | os.PathLike[str] | None) -> dockerx.Target:
     except gw.GatewayError as exc:
         text = str(exc)
         if "unavailable" in text:
-            raise LifecycleError("not_installed", "网关尚未安装，请先执行 install") from exc
+            raise LifecycleError("not_installed", t("网关尚未安装，请先执行 install")) from exc
         raise LifecycleError("failed", _redact(text, home)) from exc
 
 
 def _port_message(port: int, who: list[portcheck.Listener]) -> str:
     """Build the user-facing "端口 N 被 name(pid) 占用" text."""
-    return f"端口 {port} 被 {'、'.join(item.describe() for item in who)} 占用"
+    return t("端口 {port} 被 {owners} 占用", port=port, owners=join_list([item.describe() for item in who]))
 
 
 def _check_port_free(port: int) -> None:
@@ -154,7 +156,7 @@ def _check_port_free(port: int) -> None:
     try:
         who = portcheck.listeners(port)
     except portcheck.PortCheckError as exc:
-        raise LifecycleError("failed", "无法检查端口占用（缺少 lsof 与 ss）") from exc
+        raise LifecycleError("failed", t("无法检查端口占用（缺少 lsof 与 ss）")) from exc
     if who:
         raise LifecycleError("port_in_use", _port_message(port, who), port=port,
                              process=who[0].name, pid=who[0].pid)
@@ -168,7 +170,7 @@ class _Operation:
 
     def __enter__(self) -> "_Operation":
         if not _OP_LOCK.acquire(blocking=False):
-            raise LifecycleError("busy", "另一个启停操作正在进行，请稍后再试")
+            raise LifecycleError("busy", t("另一个启停操作正在进行，请稍后再试"))
         return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -306,7 +308,7 @@ def _bring_up(home: str | os.PathLike[str] | None, target: dockerx.Target, port:
     except dockerx.DockerError as exc:
         raise LifecycleError("failed", _redact(str(exc), home)) from exc
     if not wait_ready(port):
-        raise LifecycleError("not_ready", "网关 90 秒内未就绪，请查看 unione logs --container；镜像首次拉取较慢时稍后用 status 确认")
+        raise LifecycleError("not_ready", t("网关 90 秒内未就绪，请查看 unione logs --container；镜像首次拉取较慢时稍后用 status 确认"))
     return {"state": "running", "port": port, "reconcile": _reconcile(home)}
 
 
@@ -374,7 +376,7 @@ def _recorded(op: str, home: str | os.PathLike[str] | None, action: Callable[[ob
             if exc.code not in ("docker_down", "not_installed"):
                 record_last_op(op, False, str(exc), home)
             raise
-        record_last_op(op, True, {"start": "已启动", "stop": "已停止", "restart": "已重启"}[op], home)
+        record_last_op(op, True, {"start": t("已启动"), "stop": t("已停止"), "restart": t("已重启")}[op], home)
         return result
 
 
@@ -397,7 +399,7 @@ def container_action(target_name: str, action: str, home: str | os.PathLike[str]
     # 除组名 gateway/db 外，也可按 compose 服务名（litellm/unione-proxy/db）单独操作一个容器。
     single = target_name in ("litellm", "unione-proxy")
     if (target_name not in dockerx.SERVICE_GROUPS and not single) or action not in ("start", "stop", "restart"):
-        raise LifecycleError("failed", "不支持的容器或动作")
+        raise LifecycleError("failed", t("不支持的容器或动作"))
     with _Operation():
         _ensure_docker()
         target = _target(home)
@@ -409,13 +411,13 @@ def container_action(target_name: str, action: str, home: str | os.PathLike[str]
             raise LifecycleError("failed", _redact(str(exc), home)) from exc
         result: dict = {"warning": None, "ready": None, "reconcile": None}
         if target_name == "db" and action in ("stop", "restart"):
-            result["warning"] = "数据库容器已停止或重启，网关将不健康，直至数据库恢复"
+            result["warning"] = t("数据库容器已停止或重启，网关将不健康，直至数据库恢复")
         containers = dockerx.container_states(target)
         if group_name == "gateway" and action in ("start", "restart") and containers["db"] == "running":
             port = int(_settings(home)["port"])
             result["ready"] = wait_ready(port)
             if not result["ready"]:
-                raise LifecycleError("not_ready", "网关 90 秒内未就绪，请查看 unione logs --container")
+                raise LifecycleError("not_ready", t("网关 90 秒内未就绪，请查看 unione logs --container"))
             result["reconcile"] = _reconcile(home)
         result["containers"] = dockerx.container_states(target)
         return result
@@ -434,7 +436,7 @@ def start_docker() -> dict:
         LifecycleError: ``unsupported`` on non-macOS; ``failed`` when ``open`` fails.
     """
     if sys.platform != "darwin":
-        raise LifecycleError("unsupported", "本平台不支持自动启动 Docker，请手工启动")
+        raise LifecycleError("unsupported", t("本平台不支持自动启动 Docker，请手工启动"))
     if dockerx.docker_running():
         return {"already_running": True, "launched": False}
     try:
@@ -456,15 +458,15 @@ def _write_env_port(gateway_dir: Path, port: int) -> None:
     try:
         lines = env_file.read_text(encoding="utf-8").splitlines(keepends=True)
     except (OSError, UnicodeError) as exc:
-        raise LifecycleError("failed", "无法读取网关 .env") from exc
+        raise LifecycleError("failed", t("无法读取网关 .env")) from exc
     index = [i for i, line in enumerate(lines) if line.startswith("LITELLM_PORT=")]
     if len(index) != 1:
-        raise LifecycleError("failed", "网关 .env 缺少唯一的 LITELLM_PORT 行")
+        raise LifecycleError("failed", t("网关 .env 缺少唯一的 LITELLM_PORT 行"))
     lines[index[0]] = f"LITELLM_PORT={port}\n"
     try:
         store._atomic_bytes(env_file, "".join(lines).encode("utf-8"), 0o600)
     except store.StorageError as exc:
-        raise LifecycleError("failed", "无法写入网关 .env") from exc
+        raise LifecycleError("failed", t("无法写入网关 .env")) from exc
 
 
 def _save_port(home: str | os.PathLike[str] | None, gateway_dir: Path, port: int) -> None:
@@ -490,9 +492,9 @@ def validate_port(new_port: object, home: str | os.PathLike[str] | None = None) 
     """
     settings = _settings(home)
     if type(new_port) is not int or not 1024 <= new_port <= 65535:
-        raise LifecycleError("port_invalid", "端口须为 1024-65535 的整数")
+        raise LifecycleError("port_invalid", t("端口须为 1024-65535 的整数"))
     if new_port == settings["control_port"]:
-        raise LifecycleError("port_invalid", f"端口不能等于控制服务端口 {settings['control_port']}")
+        raise LifecycleError("port_invalid", t("端口不能等于控制服务端口 {port}", port=settings['control_port']))
     _ensure_docker()
     _check_port_free(new_port)
     return new_port
@@ -518,7 +520,7 @@ def set_port(new_port: object, home: str | os.PathLike[str] | None = None, backg
     port = validate_port(new_port, home)
     target = _target(home)
     if not _OP_LOCK.acquire(blocking=False):
-        raise LifecycleError("busy", "另一个启停操作正在进行，请稍后再试")
+        raise LifecycleError("busy", t("另一个启停操作正在进行，请稍后再试"))
     try:
         was_running = _gateway_running(target)
     except Exception:
@@ -531,7 +533,7 @@ def set_port(new_port: object, home: str | os.PathLike[str] | None = None, backg
     _apply_port(home, target, old, port, was_running)
     last = get_last_op(home) or {}
     if not last.get("ok"):
-        raise LifecycleError("failed", last.get("message", "端口修改失败"))
+        raise LifecycleError("failed", last.get("message") or t("端口修改失败"))
     return {"changed": True, "accepted": False, "port": port}
 
 
@@ -550,9 +552,9 @@ def _apply_port(home: str | os.PathLike[str] | None, target: dockerx.Target, old
             if was_running:
                 dockerx.up(target)
                 if not wait_ready(new):
-                    raise LifecycleError("not_ready", f"{new} 重启未就绪")
+                    raise LifecycleError("not_ready", t("{new} 重启未就绪", new=new))
                 _reconcile(home)
-            record_last_op("set_port", True, f"端口已改为 {new}", home)
+            record_last_op("set_port", True, t("端口已改为 {new}", new=new), home)
         except (LifecycleError, dockerx.DockerError, store.StorageError) as exc:
             reason = str(exc)
             try:
@@ -561,9 +563,9 @@ def _apply_port(home: str | os.PathLike[str] | None, target: dockerx.Target, old
                     dockerx.up(target)
                     wait_ready(old)
                     _reconcile(home)
-                reason += f"，已回退到 {old}"
+                reason += t("，已回退到 {old}", old=old)
             except Exception as rollback:  # noqa: BLE001 - report, never raise from the thread
-                reason += f"，回退 {old} 也失败：{rollback}"
+                reason += t("，回退 {old} 也失败：{rollback}", old=old, rollback=rollback)
             record_last_op("set_port", False, reason, home)
     finally:
         _OP_LOCK.release()
@@ -679,9 +681,9 @@ def _run_steps(phase: str, ctx: dict) -> list[str]:
         except LifecycleError:
             raise
         except gw.GatewayError as exc:
-            raise LifecycleError("failed", f"步骤 {step.name} 失败：{_redact(str(exc), ctx['home'])}") from exc
+            raise LifecycleError("failed", t("步骤 {name} 失败：{error}", name=step.name, error=_redact(str(exc), ctx['home']))) from exc
         except Exception as exc:  # noqa: BLE001 - steps come from other tasks
-            raise LifecycleError("failed", f"步骤 {step.name} 失败：{_redact(str(exc), ctx['home'])}") from exc
+            raise LifecycleError("failed", t("步骤 {name} 失败：{error}", name=step.name, error=_redact(str(exc), ctx['home']))) from exc
         ctx["results"].append(step.name)
     return ctx["results"]
 

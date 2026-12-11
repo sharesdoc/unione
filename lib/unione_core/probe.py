@@ -25,6 +25,8 @@ models do not hit such false 400s.
 
 from __future__ import annotations
 
+from .i18n import t
+
 import json
 import os
 import re
@@ -766,7 +768,7 @@ _LIMIT_PATTERNS = (
     #   “[1210][max_tokens参数非法：限制数值范围[1,131072]]”（vendor-a）、“Range of max_completion_tokens should be [1, 393216]”（vendor-b）、
     #   “Invalid max_tokens value, the valid range of max_tokens is [1, 393216]”（vendor-c）。
     # 关键词“范围 / range”后面（中间不含方括号与数字）紧跟 “[下限, 上限]”。
-    re.compile(r"(?:范围|range)[^\[\]0-9]{0,60}\[\s*\d{1,9}\s*[,，]\s*" + _NUM + r"\s*\]"),
+    re.compile("(?:范围|range)[^\\[\\]0-9]{0,60}\\[\\s*\\d{1,9}\\s*[,，]\\s*" + _NUM + r"\s*\]"),
     # "max_tokens: 10000000 > 8192" / "max_tokens: 10000000 > 8192, which is the maximum ..."（Anthropic 风格，取 > 之后的数）
     re.compile(r"max[_ ](?:completion_|output_)?tokens?\W{0,3}\d+\s*>\s*" + _NUM),
     # "must be less than or equal to 8192" / "should be <= 8192" / "no more than 8192" / "at most 8192" / "cannot exceed 8192"
@@ -779,7 +781,7 @@ _LIMIT_PATTERNS = (
     # "8192 is the maximum" / "8192 tokens is the max"
     re.compile(_NUM + r"\s*(?:tokens?\s*)?(?:is|are)\s*the\s*max"),
     # 中文：“最大不超过 8192” / “上限为 8192” / “最大值为 8192”
-    re.compile(r"(?:不超过|上限(?:为|是)?|最大(?:值|输出)?(?:为|是)?|小于等于)\s*[:：]?\s*" + _NUM),
+    re.compile("(?:不超过|上限(?:为|是)?|最大(?:值|输出)?(?:为|是)?|小于等于)\\s*[:：]?\\s*" + _NUM),
 )
 
 
@@ -1435,16 +1437,16 @@ def measure_max_output(protocol: str, base_url: str, model_name: str, api_key: s
                 exc.close()
             value = parse_max_output_limit(text, sent) if exc.code in (400, 413, 422) else None
             if value is not None:
-                return MeasureResult("filled", value, None, f"上游报错中给出了上限 {value}", context)
+                return MeasureResult("filled", value, None, t("上游报错中给出了上限 {value}", value=value), context)
             ctx = parse_context_limit(text) if exc.code in (400, 413, 422) else None
             context = ctx or context
             if attempt == 0 and ctx and ctx > 2000 and not handle.reason:
                 sent = ctx - 1000   # 只有上下文上限：把请求值压到上下文以内再试一次，让上游暴露自己的输出上限
                 continue
             summary = summarize_error(text, [api_key])
-            return MeasureResult("error", None, None, f"上游返回 HTTP {exc.code}" + (f"：{summary}" if summary else ""), context)
+            return MeasureResult("error", None, None, (t("上游返回 HTTP {code}：{summary}", code=exc.code, summary=summary) if summary else t("上游返回 HTTP {code}", code=exc.code)), context)
         except Exception:  # noqa: BLE001 - 连不上/超时/地址非法/中途被取消
-            return _aborted(handle) or MeasureResult("error", None, None, "连不上上游或响应超时", context)
+            return _aborted(handle) or MeasureResult("error", None, None, t("连不上上游或响应超时"), context)
         break
     state = _StreamState(protocol, handle)
     handle.attach(response)
@@ -1474,19 +1476,19 @@ def measure_max_output(protocol: str, base_url: str, model_name: str, api_key: s
         summary = summarize_error(state.error, [api_key])
         value = parse_max_output_limit(state.error, sent)
         if value is not None:
-            return MeasureResult("filled", value, None, f"上游报错中给出了上限 {value}", context)
-        return MeasureResult("error", None, None, "上游流内报错" + (f"：{summary}" if summary else ""), context)
+            return MeasureResult("filled", value, None, t("上游报错中给出了上限 {value}", value=value), context)
+        return MeasureResult("error", None, None, (t("上游流内报错：{summary}", summary=summary) if summary else t("上游流内报错")), context)
     if state.stop in _TRUNCATED[protocol] and state.usage is not None and 1 <= state.usage < sent:
-        return MeasureResult("filled", state.usage, state.usage, f"模型输出到 {state.usage} 个 token 时被上限截断", context)
+        return MeasureResult("filled", state.usage, state.usage, t("模型输出到 {usage} 个 token 时被上限截断", usage=state.usage), context)
     if state.stop in _TRUNCATED[protocol] and state.usage is None:
-        return MeasureResult("not_measured", None, None, "上游没有返回实际输出 token 数，无法确定上限", context)
-    return MeasureResult("not_measured", None, state.usage, "模型提前停止，无法确定上限", context)
+        return MeasureResult("not_measured", None, None, t("上游没有返回实际输出 token 数，无法确定上限"), context)
+    return MeasureResult("not_measured", None, state.usage, t("模型提前停止，无法确定上限"), context)
 
 
 def _aborted(handle: MeasureHandle) -> MeasureResult | None:
     """取消/超时导致的结束；没有中止返回 ``None``。"""
     if handle.reason == "cancel":
-        return MeasureResult("cancelled", None, None, "已取消，未回填")
+        return MeasureResult("cancelled", None, None, t("已取消，未回填"))
     if handle.reason == "timeout":
-        return MeasureResult("not_measured", None, None, "超过时限已自动停止，未测出")
+        return MeasureResult("not_measured", None, None, t("超过时限已自动停止，未测出"))
     return None

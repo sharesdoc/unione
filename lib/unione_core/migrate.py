@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+from .i18n import join_list, t
+
 import json
 import os
 import subprocess
@@ -112,7 +114,7 @@ def _unique(members: list[tuple[str, int, int]], name: str) -> tuple[int, int] |
     """
     found = [(s, e) for k, s, e in members if k == name]
     if len(found) > 1:
-        raise MigrateError(f"settings.json.unione 中 {name} 出现多次，无法安全定位，已放弃修改")
+        raise MigrateError(t("settings.json.unione 中 {name} 出现多次，无法安全定位，已放弃修改", name=name))
     return found[0] if found else None
 
 
@@ -231,7 +233,7 @@ def plan_changes(text: str, targets: dict[str, str]) -> list[tuple[str, object, 
     try:
         json.loads(text)
     except ValueError as exc:
-        raise MigrateError("settings.json.unione 不是合法的 JSON，已放弃修改") from exc
+        raise MigrateError(t("settings.json.unione 不是合法的 JSON，已放弃修改")) from exc
     changes: list[tuple[str, str, str]] = []
     for name, new in targets.items():
         if name == AVAILABLE_FIELD:
@@ -263,7 +265,7 @@ def apply_changes(text: str, changes: list[tuple[str, object, object]]) -> str:
     for name, _old, new in changes:
         located = _locate(result, name)  # 每次重新定位：前一次替换会移动后面的偏移
         if located is None:
-            raise MigrateError("改写结果校验失败，已放弃修改")
+            raise MigrateError(t("改写结果校验失败，已放弃修改"))
         start, end = located
         if name == AVAILABLE_FIELD:  # 数组按原文跨度局部替换
             literal = _layout_array(result, start, new)  # 保留原排版
@@ -273,7 +275,7 @@ def apply_changes(text: str, changes: list[tuple[str, object, object]]) -> str:
     try:
         json.loads(result)
     except ValueError as exc:  # 理论上不会发生：替换的是合法字符串字面量
-        raise MigrateError("改写结果校验失败，已放弃修改") from exc
+        raise MigrateError(t("改写结果校验失败，已放弃修改")) from exc
     return result
 
 
@@ -297,8 +299,8 @@ def make_backup(path: Path, now: Callable[[], float] = time.time) -> Path:
                 handle.write(data)
             return target
     except OSError as exc:
-        raise MigrateError("无法创建 settings.json.unione 备份") from exc
-    raise MigrateError("备份文件名冲突过多，已放弃修改")
+        raise MigrateError(t("无法创建 settings.json.unione 备份")) from exc
+    raise MigrateError(t("备份文件名冲突过多，已放弃修改"))
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -318,7 +320,7 @@ def atomic_write(path: Path, data: bytes) -> None:
                 pass
             raise
     except OSError as exc:
-        raise MigrateError("写入 settings.json.unione 失败") from exc
+        raise MigrateError(t("写入 settings.json.unione 失败")) from exc
 
 
 # ----------------------------------------------------------------------------- 旧网关
@@ -389,23 +391,21 @@ def default_run_test(ctx) -> bool:
     from . import cli  # 延迟导入，避免与 cli 循环依赖
     config, secret_doc = store._read_pair(ctx.home)
     if not cli._probe_jobs(config, secret_doc):
-        ctx.say("没有可测试的大模型，无法证明新网关可用")
+        ctx.say(t("没有可测试的大模型，无法证明新网关可用"))
         return False
     return cli.cmd_test(ctx, []) == cli.EXIT_OK
 
 
 def manual_steps(ctx, path: Path | None) -> list[str]:
     """无终端或测试未通过时给使用者的手工步骤文字（不含密钥）。``path`` 为 None 表示未指定要改写的配置文件。"""
-    backup_step = (f"  3. 备份配置：cp -p {path} {path}{BACKUP_MARK}$(date +%Y%m%d%H%M%S)" if path else
-                   "  3. 备份你的使用方配置文件；也可设置环境变量 UNIONE_LEGACY_SETTINGS=<配置文件路径>，"
-                   "再运行 unione install 由 UniOne 备份并改写")
+    backup_step = (t("  3. 备份配置：cp -p {path} {path}{BACKUP_MARK}$(date +%Y%m%d%H%M%S)", path=path, BACKUP_MARK=BACKUP_MARK) if path else
+                   t("  3. 备份你的使用方配置文件；也可设置环境变量 UNIONE_LEGACY_SETTINGS=<配置文件路径>，再运行 unione install 由 UniOne 备份并改写"))
     return [
-        "旧 4000 网关迁移（手工步骤，确认 unione test 全部可用后再做）：",
-        f"  1. 查看旧网关：docker ps --filter publish={LEGACY_PORT}",
-        "  2. 只停不删：docker compose -p <旧项目名> stop（不要加 down 或 -v；回滚用 start）",
+        t("旧 4000 网关迁移（手工步骤，确认 unione test 全部可用后再做）："),
+        t("  1. 查看旧网关：docker ps --filter publish={LEGACY_PORT}", LEGACY_PORT=LEGACY_PORT),
+        t("  2. 只停不删：docker compose -p <旧项目名> stop（不要加 down 或 -v；回滚用 start）"),
         backup_step,
-        "  4. 把其中 ANTHROPIC_BASE_URL、ANTHROPIC_AUTH_TOKEN 与各 *_MODEL 改成新地址、新访问密钥"
-        "（unione key）和服务名；或重新在终端运行 unione install 按提示操作",
+        t("  4. 把其中 ANTHROPIC_BASE_URL、ANTHROPIC_AUTH_TOKEN 与各 *_MODEL 改成新地址、新访问密钥（unione key）和服务名；或重新在终端运行 unione install 按提示操作"),
     ]
 
 
@@ -465,10 +465,10 @@ def migrate(ctx, path: Path | None = None, run_test: Callable | None = None,
             ctx.say(line)
         return result
 
-    ctx.say("迁移：先验证新网关（unione test）")
+    ctx.say(t("迁移：先验证新网关（unione test）"))
     result.tested_ok = bool(run_test(ctx))
     if not result.tested_ok:
-        ctx.say("新网关测试未通过：不停旧网关、不改配置。修好后重新运行 unione install。")
+        ctx.say(t("新网关测试未通过：不停旧网关、不改配置。修好后重新运行 unione install。"))
         for line in manual_steps(ctx, path):
             ctx.say(line)
         return result
@@ -485,22 +485,22 @@ def migrate(ctx, path: Path | None = None, run_test: Callable | None = None,
             keep = None
         legacy = find_projects(keep)
     except Exception as exc:  # noqa: BLE001 - 迁移是可选步骤，失败只提示
-        ctx.warn(f"提示：迁移准备失败，未做任何修改：{redact(exc, secrets)}")
+        ctx.warn(t("提示：迁移准备失败，未做任何修改：{exc}", exc=redact(exc, secrets)))
         result.notes.append("prepare_failed")
         return result
 
     # 计划：先展示将发生什么，再逐项确认
     stop_ok = False
     if legacy:
-        ctx.say(f"发现旧网关（发布宿主 {LEGACY_PORT} 端口）所属 compose 项目：{'、'.join(legacy)}")
-        ctx.say("停止只执行 docker compose stop，不删除容器与数据卷，可随时 start 回滚。")
-        stop_ok = _yes(ctx, "是否停止旧网关？[y/N] ")
+        ctx.say(t("发现旧网关（发布宿主 {LEGACY_PORT} 端口）所属 compose 项目：{legacy}", LEGACY_PORT=LEGACY_PORT, legacy=join_list(legacy)))
+        ctx.say(t("停止只执行 docker compose stop，不删除容器与数据卷，可随时 start 回滚。"))
+        stop_ok = _yes(ctx, t("是否停止旧网关？[y/N] "))
     else:
-        ctx.say(f"未发现正在运行的旧 {LEGACY_PORT} 网关，跳过停用。")
+        ctx.say(t("未发现正在运行的旧 {LEGACY_PORT} 网关，跳过停用。", LEGACY_PORT=LEGACY_PORT))
 
     edit_ok, changes, original = False, [], ""
     if path is None:
-        ctx.say("未设置 UNIONE_LEGACY_SETTINGS，跳过改使用方配置。")
+        ctx.say(t("未设置 UNIONE_LEGACY_SETTINGS，跳过改使用方配置。"))
     elif path.is_file():
         real = path.resolve()
         try:
@@ -508,53 +508,53 @@ def migrate(ctx, path: Path | None = None, run_test: Callable | None = None,
             original = real.read_bytes().decode("utf-8")
             changes = plan_changes(original, _targets(ctx, new_key))
         except (OSError, UnicodeError):
-            ctx.warn("提示：无法读取使用方配置文件，跳过改配置")
+            ctx.warn(t("提示：无法读取使用方配置文件，跳过改配置"))
         except MigrateError as exc:
-            ctx.warn(f"提示：{exc}，跳过改配置")
+            ctx.warn(t("提示：{exc}，跳过改配置", exc=exc))
         if changes:
-            ctx.say(f"将修改 {path}（先备份）：")
+            ctx.say(t("将修改 {path}（先备份）：", path=path))
             for name, old, new in changes:
                 ctx.say(f"  {name}: {_display(name, old)} -> {_display(name, new)}")
             if not new_key:
-                ctx.say("  （尚无访问密钥，密钥字段不改；可先运行 unione key 生成）")
-            edit_ok = _yes(ctx, "是否改配置指向新网关？[y/N] ")
+                ctx.say(t("  （尚无访问密钥，密钥字段不改；可先运行 unione key 生成）"))
+            edit_ok = _yes(ctx, t("是否改配置指向新网关？[y/N] "))
         else:
-            ctx.say("使用方配置文件无需修改（已指向新网关、或不含相关字段）。")
+            ctx.say(t("使用方配置文件无需修改（已指向新网关、或不含相关字段）。"))
     else:
-        ctx.say(f"未找到 {path}，跳过改配置。")
+        ctx.say(t("未找到 {path}，跳过改配置。", path=path))
 
     # 执行：先改配置（可回滚），再停旧网关
     real = path.resolve() if path is not None and path.exists() else path
     if edit_ok:
         try:
             result.backup = make_backup(real, now)
-            ctx.say(f"已备份：{result.backup}")
+            ctx.say(t("已备份：{backup}", backup=result.backup))
             atomic_write(real, apply_changes(original, changes).encode("utf-8"))
             result.changed = [name for name, *_ in changes]
-            ctx.say(f"已修改 {len(result.changed)} 个字段")
+            ctx.say(t("已修改 {changed} 个字段", changed=len(result.changed)))
         except MigrateError as exc:
-            ctx.warn(f"错误：{exc}，配置未改变")
+            ctx.warn(t("错误：{exc}，配置未改变", exc=exc))
             if result.backup:
                 _restore(ctx, real, result)
             return result
     if stop_ok:
         try:
             result.stopped = list(stop_projects(keep))
-            ctx.say(f"已停止旧网关：{'、'.join(result.stopped) or '无'}（数据卷保留）")
+            ctx.say(t("已停止旧网关：{projects}（数据卷保留）", projects=join_list(result.stopped) or t('无')))
             for project in result.stopped:
-                ctx.say(f"  回滚命令：docker compose -p {project} start")
+                ctx.say(t("  回滚命令：docker compose -p {project} start", project=project))
         except Exception as exc:  # noqa: BLE001 - 任何失败都回滚
-            ctx.warn(f"错误：停止旧网关失败：{redact(exc, secrets)}")
+            ctx.warn(t("错误：停止旧网关失败：{exc}", exc=redact(exc, secrets)))
             failed = start_back(legacy)  # stop 可能已部分生效，尽力重新启动
             result.rolled_back = True
             if failed:
-                ctx.warn("提示：部分旧项目未能自动启动，请手工执行：" +
+                ctx.warn(t("提示：部分旧项目未能自动启动，请手工执行：") +
                          "；".join(f"docker compose -p {p} start" for p in failed))
             if result.backup:
                 _restore(ctx, real, result)
             return result
     if result.backup:
-        ctx.say(f"如需还原配置：cp -p {result.backup} {real}")
+        ctx.say(t("如需还原配置：cp -p {backup} {real}", backup=result.backup, real=real))
     return result
 
 
@@ -571,9 +571,9 @@ def _restore(ctx, real: Path, result: Migration) -> None:
     try:
         atomic_write(real, result.backup.read_bytes())
         result.changed = []
-        ctx.say("已从备份还原使用方配置文件")
+        ctx.say(t("已从备份还原使用方配置文件"))
     except (MigrateError, OSError):
-        ctx.warn(f"还原失败，请手工执行：cp -p {result.backup} {real}")
+        ctx.warn(t("还原失败，请手工执行：cp -p {backup} {real}", backup=result.backup, real=real))
 
 
 def post_install_hook(ctx) -> None:
@@ -581,4 +581,4 @@ def post_install_hook(ctx) -> None:
     try:
         migrate(ctx)
     except Exception as exc:  # noqa: BLE001 - 迁移是可选收尾，不得让已完成的安装失败
-        ctx.warn(f"提示：旧网关迁移未完成：{redact(exc, limit=200)}")
+        ctx.warn(t("提示：旧网关迁移未完成：{exc}", exc=redact(exc, limit=200)))

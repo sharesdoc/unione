@@ -27,13 +27,15 @@
 
 from __future__ import annotations
 
+from .i18n import t
+
 from . import cli_render as render
 from . import health, store
 
 SERVICES = ("unione", "unione-max", "unione-mid", "unione-min")   # 与菜单序号 1~4 一一对应
 EXIT_OK, EXIT_FAIL, EXIT_USAGE = 0, 1, 2
 MAX_BLANK = 3                                                   # 连续空输入多少次视为输入结束
-RANDOM_NOTE = "随机策略下顺序暂不生效（置顶只调整保存的顺序）"
+RANDOM_NOTE = "随机策略下顺序暂不生效（置顶只调整保存的顺序）"   # 使用处经 t() 翻译
 POLICY_TEXT = render.POLICY_TEXT
 
 
@@ -53,7 +55,7 @@ def _ask(ctx, prompt: str, state: dict) -> str:
         return answer
     state["blank"] += 1
     if state["blank"] >= MAX_BLANK:
-        ctx.say("输入已结束，退出。")
+        ctx.say(t("输入已结束，退出。"))
         raise _Quit()
     return answer
 
@@ -72,7 +74,7 @@ def _pick(ctx, prompt: str, low: int, high: int, state: dict, quit_letters: tupl
             return -1
         if text.isdigit() and (int(text) == 0 or low <= int(text) <= high):
             return int(text)
-        ctx.say(f"无效输入：请输入 {low}~{high} 的序号，或 0 返回。")
+        ctx.say(t("无效输入：请输入 {low}~{high} 的序号，或 0 返回。", low=low, high=high))
 
 
 def _show_service(ctx, name: str) -> dict:
@@ -82,7 +84,7 @@ def _show_service(ctx, name: str) -> dict:
     for line in render.service_lines(view, ctx.color, name):
         ctx.say(line)
     if config["policy"]["mode"] == "random":
-        ctx.say(f"提示：当前为随机策略，{RANDOM_NOTE}。")
+        ctx.say(t("提示：当前为随机策略，{note}。", note=t(RANDOM_NOTE)))
     return config
 
 
@@ -111,15 +113,15 @@ def _save(ctx, mutate, config: dict, still_valid) -> str:
         except store.ConflictError:
             fresh = store.read(ctx.home)
             if not still_valid(fresh):
-                ctx.say("配置已被其他地方（如设置页）修改，该大模型已不在此服务下，请重新选择。")
+                ctx.say(t("配置已被其他地方（如设置页）修改，该大模型已不在此服务下，请重新选择。"))
                 return "stale"
             if attempt == 2:
-                ctx.warn("错误：配置被反复修改，写入未成功，请稍后重试。")
+                ctx.warn(t("错误：配置被反复修改，写入未成功，请稍后重试。"))
                 raise _Failed() from None
-            ctx.say("配置刚被其他地方（如设置页）修改，已重新读取，正在重试……")
+            ctx.say(t("配置刚被其他地方（如设置页）修改，已重新读取，正在重试……"))
             expected = fresh["revision"]
         except Exception as exc:  # noqa: BLE001 - 写入失败：一行原因（已脱敏），退出码 1
-            ctx.warn(f"错误：配置写入失败：{cli._one_line(exc, ctx)}")
+            ctx.warn(t("错误：配置写入失败：{exc}", exc=cli._one_line(exc, ctx)))
             raise _Failed() from None
     cli._try_reconcile(ctx)
     return "ok"
@@ -130,27 +132,27 @@ def _do_pin(ctx, name: str, state: dict) -> None:
     config = _show_service(ctx, name)
     members = config["routes"][name]
     if not members:
-        ctx.say(f"{name} 名下还没有大模型，无法置顶。")
+        ctx.say(t("{name} 名下还没有大模型，无法置顶。", name=name))
         return
-    choice = _pick(ctx, f"置顶第几个大模型？[1-{len(members)}，0 返回]：", 1, len(members), state)
+    choice = _pick(ctx, t("置顶第几个大模型？[1-{count}，0 返回]：", count=len(members)), 1, len(members), state)
     if choice == 0:
         return
     model_id = members[choice - 1]
     name_of = {m["id"]: m["name"] for m in config["models"]}
     label = name_of.get(model_id, model_id)
     if members[0] == model_id:
-        ctx.say(f"{label} 已在第 1 位，无需改动。")
+        ctx.say(t("{label} 已在第 1 位，无需改动。", label=label))
         return
 
     def mutate(cfg: dict) -> None:
         current = cfg["routes"][name]
         if model_id not in current:      # 持锁内再校验一次，防止读与写之间被移走
-            raise ValueError("大模型已不在该服务下")
+            raise ValueError(t("大模型已不在该服务下"))
         cfg["routes"][name] = [model_id] + [m for m in current if m != model_id]
 
     if _save(ctx, mutate, config, lambda fresh: model_id in fresh["routes"][name]) != "ok":
         return
-    ctx.say(f"已置顶：{label}")
+    ctx.say(t("已置顶：{label}", label=label))
     _show_service(ctx, name)
 
 
@@ -159,24 +161,24 @@ def _do_policy(ctx, state: dict) -> None:
     config = store.read(ctx.home)
     current = config["policy"]["mode"]
     target = "random" if current == "sequential" else "sequential"
-    ctx.say(f"当前全局策略：{POLICY_TEXT[current]}")
+    ctx.say(t("当前全局策略：{policy}", policy=POLICY_TEXT[current]))
 
     def mutate(cfg: dict) -> None:
         cfg["policy"]["mode"] = target
 
     if _save(ctx, mutate, config, lambda fresh: True) != "ok":
         return
-    ctx.say(f"全局策略已切换为：{POLICY_TEXT[target]}")
+    ctx.say(t("全局策略已切换为：{policy}", policy=POLICY_TEXT[target]))
     if target == "random":
-        ctx.say(f"提示：{RANDOM_NOTE}。")
+        ctx.say(t("提示：{note}。", note=t(RANDOM_NOTE)))
 
 
 def _service_menu(ctx, name: str, state: dict) -> None:
     """某个服务的操作菜单；``0`` 返回服务选择。"""
     while True:
         ctx.say("")
-        ctx.say(f"{name}：1 查看状态  2 置顶某个大模型  3 切换全局策略  0 返回")
-        choice = _pick(ctx, "选择操作：", 1, 3, state)
+        ctx.say(t("{name}：1 查看状态  2 置顶某个大模型  3 切换全局策略  0 返回", name=name))
+        choice = _pick(ctx, t("选择操作："), 1, 3, state)
         if choice == 0:
             return
         if choice == 1:
@@ -194,12 +196,12 @@ def _interact(ctx) -> int:
         config = store.read(ctx.home)
         view = {g["name"]: g for g in render.build_view(config, health.read(ctx.home))}
         ctx.say("")
-        ctx.say("请选择大模型服务：")
+        ctx.say(t("请选择大模型服务："))
         for number, name in enumerate(SERVICES, start=1):
             group = view[name]
-            ctx.say(f"  {number}  {name}  {group['available']}/{group['total']} 可用")
-        ctx.say(f"当前全局策略：{POLICY_TEXT[config['policy']['mode']]}")
-        choice = _pick(ctx, "选择服务 [1-4，0 或 q 退出]：", 1, 4, state, quit_letters=("q",))
+            ctx.say(t("  {number}  {name}  {available}/{total} 可用", number=number, name=name, available=group['available'], total=group['total']))
+        ctx.say(t("当前全局策略：{policy}", policy=POLICY_TEXT[config['policy']['mode']]))
+        choice = _pick(ctx, t("选择服务 [1-4，0 或 q 退出]："), 1, 4, state, quit_letters=("q",))
         if choice <= 0:
             return EXIT_OK
         _service_menu(ctx, SERVICES[choice - 1], state)
@@ -216,10 +218,10 @@ def run(args: list[str], ctx) -> int:
         0 正常退出（含中途退出、输入结束、Ctrl-C）；1 写入失败；2 非交互式终端或参数错误。
     """
     if args:
-        ctx.warn(f"错误：config 不接受参数：{args[0]}（unione -h 查看帮助）")
+        ctx.warn(t("错误：config 不接受参数：{arg}（unione -h 查看帮助）", arg=args[0]))
         return EXIT_USAGE
     if not ctx.tty:
-        ctx.warn("错误：config 需要交互式终端，请在终端中直接运行 unione config。")
+        ctx.warn(t("错误：config 需要交互式终端，请在终端中直接运行 unione config。"))
         return EXIT_USAGE
     try:
         return _interact(ctx)
@@ -229,5 +231,5 @@ def run(args: list[str], ctx) -> int:
         return EXIT_FAIL
     except (KeyboardInterrupt, EOFError):
         ctx.say("")
-        ctx.say("已退出。")
+        ctx.say(t("已退出。"))
         return EXIT_OK

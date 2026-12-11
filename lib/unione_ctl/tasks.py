@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from unione_core.i18n import localize, t
+
 import logging
 import threading
 import time
@@ -60,7 +62,7 @@ class OpTracker:
         """占用；已被占用抛 409 busy。须配对 :meth:`release`。"""
         with self._lock:
             if self._current is not None:
-                raise busy("已有操作正在进行，请等待完成")
+                raise busy(t("已有操作正在进行，请等待完成"))
             self._current = op
 
     def release(self) -> None:
@@ -115,7 +117,7 @@ class StatusCache:
         detail = ""
         last = raw.get("last_op") or {}
         if state == "docker_down":
-            detail = "Docker 未运行"
+            detail = "Docker 未运行"   # 缓存里存中文原文，输出时 service_detail() 再按请求语言翻译
             state = "stopped" if self._installed() else "not_installed"
         elif state == "error":
             detail = "容器状态异常"
@@ -149,7 +151,7 @@ class StatusCache:
 
     def service_detail(self) -> str:
         """对外 service.detail（进行中的长操作无详情）。"""
-        return "" if self.tracker.state() else self.get()["detail"]
+        return "" if self.tracker.state() else localize(self.get()["detail"])
 
 
 class SyncRunner:
@@ -188,7 +190,7 @@ class SyncRunner:
     def info(self) -> dict:
         """当前同步状态 ``{"state": synced|pending|error, "detail": 文本}``。"""
         current = sync.status(self.home)
-        return {"state": current["state"], "detail": current["detail"] or ""}
+        return {"state": current["state"], "detail": localize(current["detail"] or "")}
 
     def shutdown(self) -> None:
         """停止线程池（不等待在途对账）。"""

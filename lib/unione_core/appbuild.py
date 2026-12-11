@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from .i18n import t
+
 import subprocess
 import sys
 from pathlib import Path
@@ -32,13 +34,13 @@ def build_and_install(repo_root: str | Path) -> Path | None:
         return None
     script = Path(repo_root) / "app" / "build.sh"
     if not script.is_file():
-        raise RuntimeError(f"找不到 {script}")
+        raise RuntimeError(t("找不到 {script}", script=script))
     try:
         done = subprocess.run(["bash", str(script), "-i"], capture_output=True, text=True, timeout=BUILD_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("构建 App 超时") from exc
+        raise RuntimeError(t("构建 App 超时")) from exc
     if done.returncode != 0:
-        raise RuntimeError("构建 App 失败：" + (done.stderr or done.stdout)[-500:])
+        raise RuntimeError(t("构建 App 失败：") + (done.stderr or done.stdout)[-500:])
     return Path.home() / "Applications" / "UniOne.app"
 
 

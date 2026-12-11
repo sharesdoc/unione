@@ -17,6 +17,8 @@ terminal 等）。
 
 from __future__ import annotations
 
+from unione_core.i18n import t
+
 import json
 import os
 import re
@@ -43,7 +45,7 @@ def parse_cursor(text: str) -> tuple[str, int]:
     """
     match = CURSOR_PATTERN.match(text or "")
     if not match:
-        raise CursorError("游标格式非法")
+        raise CursorError(t("游标格式非法"))
     return match.group(1), int(match.group(2))
 
 
