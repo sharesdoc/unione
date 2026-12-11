@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+#===============================================================================
+# run-unione —— UniOne 试用版日常启停（与 ./install 配套）
+#
+# 用法：
+#   ./run-unione {start|stop|restart|status|open|logs|test} [参数...]
+#
+# 命令：
+#   start     启动试用网关容器，并从 dist/ 启动菜单栏应用（读试用数据目录）
+#   stop      退出菜单栏应用，并停止试用网关容器
+#   restart   先 stop 再 start
+#   status    显示试用网关与各模型的可用状态
+#   open      打开设置窗口（通过已启动的菜单栏应用）
+#   logs      查看请求日志，其余参数透传给 unione logs（如 -f）
+#   test      探测全部模型一次并输出结果
+#
+# 试用数据目录取自 ./install 写入的 .install.cfg；全程设置 UNIONE_NO_APP=1，
+# 不使用 ~/Applications 下的正式应用。
+#===============================================================================
+set -Euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$SCRIPT_DIR"
+STATE_FILE="$PROJECT_ROOT/.install.cfg"
+UNIONE_PYTHON="${UNIONE_PYTHON:-$(command -v python3 || true)}"
+BUILD_OUTPUT_DIR="dist"
+# shellcheck disable=SC1091
+[ -f "$PROJECT_ROOT/build-configuration" ] && . "$PROJECT_ROOT/build-configuration"
+
+usage() { sed -n '3,/^#====/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; }
+die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
+
+[ -f "$STATE_FILE" ] || die "尚未试用安装，请先运行 ./install -bi"
+DATA_DIR="$(sed -n 's/^DATA_DIR=//p' "$STATE_FILE" | tail -n 1)"
+[ -n "$DATA_DIR" ] && [ -d "$DATA_DIR" ] || die "试用数据目录不存在，请先运行 ./install -i"
+
+export UNIONE_HOME="$DATA_DIR" UNIONE_NO_APP=1 UNIONE_PYTHON
+UNIONE_BIN="$PROJECT_ROOT/bin/unione"
+DIST_APP="$PROJECT_ROOT/$BUILD_OUTPUT_DIR/UniOne.app"
+APP_EXE="$DIST_APP/Contents/MacOS/UniOne"
+
+# 菜单栏应用（dist 版）是否在运行。
+app_running() { pgrep -f "$APP_EXE" >/dev/null 2>&1; }
+
+# 从 dist/ 启动菜单栏应用，传入试用数据目录；未编译或非 macOS 时只提示。
+start_app() {
+  [ "$(uname -s)" = Darwin ] || { echo "非 macOS，不启动菜单栏应用"; return 0; }
+  [ -x "$APP_EXE" ] || { echo "菜单栏应用未编译，跳过（./install -b 编译）"; return 0; }
+  if app_running; then echo "菜单栏应用已在运行"; return 0; fi
+  open -n -g "$DIST_APP" --args --home "$DATA_DIR"
+  echo "菜单栏应用已启动（数据目录 ${DATA_DIR}）"
+}
+
+# 退出 dist 版菜单栏应用（它会一并结束自己看护的控制服务）。
+stop_app() {
+  if app_running; then
+    pkill -f "$APP_EXE" || true
+    echo "菜单栏应用已退出"
+  fi
+  return 0
+}
+
+cmd="${1:-}"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  start)   "$UNIONE_BIN" start && start_app ;;
+  stop)    stop_app; "$UNIONE_BIN" stop ;;
+  restart) stop_app; "$UNIONE_BIN" stop; "$UNIONE_BIN" start && start_app ;;
+  status)  "$UNIONE_BIN" status ;;
+  open)
+    app_running || die "菜单栏应用未运行，请先 ./run-unione start"
+    open "unione://settings" ;;
+  logs)    "$UNIONE_BIN" logs "$@" ;;
+  test)    "$UNIONE_BIN" test ;;
+  -h|--help|help|"") usage ;;
+  *) die "未知命令：${cmd}（./run-unione -h 查看帮助）" 2 ;;
+esac

@@ -100,6 +100,16 @@ unione key        # 显示访问密钥
 ./install -U      # 拆掉试用版（正式安装前先执行，避免 4321 端口冲突）
 ```
 
+试用版的日常启停用 `./run-unione`（会让菜单栏应用读取试用数据目录）：
+
+```bash
+./run-unione start     # 启动试用网关，并从 dist/ 启动菜单栏应用
+./run-unione stop      # 退出菜单栏应用并停止试用网关
+./run-unione status    # 查看状态
+```
+
+注意：不要直接双击 `dist/UniOne.app`，那样它会使用正式数据目录 `$HOME/.unione`，看不到试用网关。
+
 试用数据放在 `$HOME/.unione-trial`（`-e dev` 等环境选项使用 `$HOME/.unione-trial-<环境>`，`-d <目录>` 可自选），不使用正式的 `$HOME/.unione`。默认值可在 `build-configuration` 中修改。
 
 ## 使用方配置示例
