@@ -81,31 +81,10 @@ UniOne 的做法：工具只连本机 `127.0.0.1:4321`，使用四个固定服�
 
 ## 架构
 
-```mermaid
-flowchart LR
-    subgraph clients[使用方工具]
-        cc[Claude Code]
-        cx[Codex]
-        oc[OpenCode]
-    end
-    subgraph local[本机 127.0.0.1]
-        proxy["unione-proxy :4321<br/>前置代理：鉴权、错误改写与脱敏"]
-        lite["LiteLLM（容器内部）<br/>路由、重试、改投"]
-        db[("Postgres")]
-        ctl["控制服务 :4390<br/>FastAPI + 设置页"]
-        app["菜单栏应用<br/>Swift，设置窗口"]
-    end
-    cc --> proxy
-    cx --> proxy
-    oc --> proxy
-    proxy --> lite
-    lite --> db
-    lite --> v1[供应商 A]
-    lite --> v2[供应商 B]
-    lite --> v3[供应商 N]
-    app --> ctl
-    ctl -. 同步部署与密钥 .-> lite
-```
+![UniOne 系统架构](assets/architecture.svg)
+
+- 请求链路（绿色实线）：使用方工具 → `unione-proxy` → LiteLLM → 上游供应商；LiteLLM 用 Postgres 保存部署与访问密钥，并把每次调用的结果写入请求日志。
+- 管理链路：菜单栏应用托管控制服务并打开设置页；控制服务读写 `~/.unione` 中的配置与密钥，经前置代理调用 LiteLLM 管理接口同步部署，并直接向上游发健康探测与测试请求。
 
 - 容器：前置代理 `unione-proxy`（唯一对外发布的端口，仅监听 `127.0.0.1:4321`）、LiteLLM（不发布端口）、Postgres。镜像版本锁定在 `compose/docker-compose.unione.yml`。
 - 控制服务（Python / FastAPI）监听 `127.0.0.1:4390`，提供设置页与接口；命令行不依赖它在线。
