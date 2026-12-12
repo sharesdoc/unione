@@ -172,12 +172,13 @@ final class StatusController: NSObject {
             }
             lastNotified[key] = now
             pendingMU[provider] = nil
-            let why = first.detail.isEmpty ? first.reason : first.detail
+            // 通知只说明“哪个供应商的哪个模型不可用”，不带原因与报错原文（原因在设置页悬停查看）。
             let pname = provider.isEmpty ? "UniOne" : provider
             if list.count == 1 {
-                notifier.post(L10n.f("muOne", pname, first.model, why))
+                notifier.post(L10n.f("muOne", pname, first.model))
             } else {
-                notifier.post(L10n.f("muMany", pname, list.count, why))
+                var seen = Set<String>(); let names = list.map { $0.model }.filter { seen.insert($0).inserted }
+                notifier.post(L10n.f("muMany", pname, names.joined(separator: L10n.lang == "zh" ? "、" : ", ")))
             }
         }
         muTimer?.invalidate(); muTimer = nil

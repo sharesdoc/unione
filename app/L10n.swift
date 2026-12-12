@@ -46,8 +46,8 @@ enum L10n {
         "selectAll": ("全选", "Select All"),
         // 系统通知
         "ctxExceeded": ("上下文超限：%@，请更换大模型", "Context limit exceeded: %@. Please switch to another model."),
-        "muOne": ("%@ / %@ 不可用：%@", "%@ / %@ is unavailable: %@"),
-        "muMany": ("%@ 的 %d 个模型不可用：%@", "%d models of %@ are unavailable: %@"),
+        "muOne": ("%@ / %@ 不可用", "%@ / %@ is unavailable"),
+        "muMany": ("%@ / %@ 不可用", "%@ / %@ are unavailable"),
         // 设置窗口
         "waitStarting": ("UniOne 正在启动，请稍候…", "UniOne is starting. Please wait…"),
         "waitLong": ("UniOne 还没有启动起来，正在继续尝试。也可以右键点击菜单栏图标，选择“重新启动 UniOne”。",
