@@ -3,11 +3,18 @@
 import Foundation
 
 enum L10n {
-    /// 当前界面语言："zh" 或 "en"。
-    static let lang: String = {
+    /// 系统首选语言推出的界面语言："zh" 或 "en"。
+    private static let system: String = {
         let first = Locale.preferredLanguages.first?.lowercased() ?? ""
         return first.hasPrefix("zh") ? "zh" : "en"
     }()
+
+    /// 用户在设置页国旗开关里选定的语言（来自 /api/overview 的 app.ui_lang，由主线程轮询写入）；
+    /// nil 表示跟随系统。控制服务不可达时保持上一次的值。
+    static var override: String?
+
+    /// 当前界面语言："zh" 或 "en"：已选定则用选定值，否则跟随系统。
+    static var lang: String { override ?? system }
 
     /// 文案表：key → (中文, 英文)。含 %@ / %d 占位符的条目配合 `f(_:_:)` 使用。
     private static let table: [String: (zh: String, en: String)] = [

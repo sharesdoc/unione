@@ -86,6 +86,8 @@ def overview(request: Request, ctx: Context = Depends(get_ctx)) -> dict:
             "running": True,
             "service": {"state": ctx.cache.service_state(), "detail": ctx.cache.service_detail()},
             "port": settings["port"], "autostart": settings["autostart"], "policy": config["policy"]["mode"],
+            # 用户在设置页手动选择的界面语言（null = 跟随系统）；设置页与菜单栏据此切换语言
+            "ui_lang": settings.get("ui_lang"),
             # 扫描是否进行中，菜单栏图标据此闪烁。
             "scan_running": request.app.state.scan_job.running(),
             "sync": {"state": sync_state["state"], "detail": sync_state["detail"] or "",
@@ -167,6 +169,25 @@ def put_service(request: Request, payload: Optional[dict] = Body(default=None), 
         return ctx.saved(revision, autostart=autostart)
     return {"port": settings["port"], "autostart": settings["autostart"], "revision": revision,
             "sync": ctx.syncer.info()}
+
+
+@router.put("/api/settings/ui-lang")
+def put_ui_lang(payload: Optional[dict] = Body(default=None), ctx: Context = Depends(get_ctx)):
+    """ PUT /api/settings/ui-lang：保存界面语言，请求体 ``{"lang": "zh" | "en" | null}``（null = 跟随系统）。
+
+    只是个人偏好，不带 expected_revision（不会因别处的配置更新而 409）；值相同视为无操作。
+    422：缺 lang 字段或取值不合法。
+    """
+    body = body_of(payload)
+    ops.check_unknown(body, {"lang"})
+    if "lang" not in body or body["lang"] not in (None, "zh", "en"):
+        raise invalid(t("界面语言必须是 \"zh\"、\"en\" 或 null"), "lang")
+    lang = body["lang"]
+    config = ctx.config()
+    if config["settings"].get("ui_lang") == lang:
+        return {"ui_lang": lang, "revision": config["revision"]}
+    saved = ctx.save(lambda c: c["settings"].__setitem__("ui_lang", lang), None)
+    return {"ui_lang": lang, "revision": saved["revision"]}
 
 
 # --------------------------------------------------------------------------- 动作

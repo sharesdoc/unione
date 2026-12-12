@@ -126,7 +126,8 @@ final class StatusController: NSObject {
                 guard let s = self else { return }
                 s.polling = false
                 s.info = info
-                if let i = info { s.handleEvents(i.events) }
+                // 先应用设置页选定的语言，再处理事件与重建菜单，通知与菜单项下一次刷新即换语言
+                if let i = info { L10n.override = i.uiLang; s.handleEvents(i.events) }
                 s.misses = info == nil ? s.misses + 1 : 0
                 // 外部实例退出后由本应用接管（pid 已死）；仍存活则保持
                 // 不可达，shown 转 ctlDown 并提供“重启控制服务”。

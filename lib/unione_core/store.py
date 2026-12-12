@@ -301,6 +301,7 @@ def migrate_config(config: dict) -> None:
     _migrate_auth_style(config)
     _migrate_scan(config)
     _migrate_snippet(config)
+    _migrate_ui_lang(config)
 
 
 def _migrate_review(config: dict) -> None:
@@ -405,6 +406,17 @@ def _migrate_snippet(config: dict) -> None:
             elif isinstance(current[client], dict):
                 for name, default in fields.items():
                     current[client].setdefault(name, default)
+
+
+def _migrate_ui_lang(config: dict) -> None:
+    """旧配置没有 ``settings.ui_lang``（界面语言）时补 ``None``（跟随系统）；畸形数据原样放过，交给校验报错。
+
+    Args:
+        config: 刚读到的配置（原地修改）。
+    """
+    settings = config.get("settings")
+    if isinstance(settings, dict):
+        settings.setdefault("ui_lang", None)
 
 
 def _upgrade_pair(root: Path, config: dict, secrets_value: dict) -> tuple[dict, dict]:

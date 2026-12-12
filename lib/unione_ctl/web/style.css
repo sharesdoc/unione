@@ -41,6 +41,18 @@ button,input,select,textarea{font:inherit;color:inherit}
 .win{position:relative;height:100vh;background:var(--bg-win);display:flex;flex-direction:column;overflow:hidden}
 .titlebar{height:36px;flex:none;display:flex;align-items:center;gap:12px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--bg-win)}
 .titlebar h1{font-size:13px;font-weight:600;margin:0 auto 0 0}
+/* 语言开关：macOS 分段控件。轨道略深于窗口，选中项浮起为卡片色，未选中的国旗降低饱和度，悬停恢复 */
+.langsw{--seg-track:rgba(0,0,0,.07);--seg-thumb:#fff;--seg-thumb-sh:0 .5px 1.5px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.06);
+  display:inline-flex;gap:1px;padding:2px;border-radius:8px;background:var(--seg-track);flex:none}
+@media (prefers-color-scheme:dark){.langsw{--seg-track:rgba(255,255,255,.09);--seg-thumb:#636368;--seg-thumb-sh:0 .5px 1.5px rgba(0,0,0,.5),0 0 0 .5px rgba(255,255,255,.1)}}
+.langsw button{display:grid;place-items:center;width:34px;height:20px;padding:0;border:0;border-radius:6px;background:none;cursor:pointer;transition:background .15s,box-shadow .15s}
+.langsw svg{display:block;overflow:hidden;border-radius:2.5px;box-shadow:0 0 0 .5px rgba(0,0,0,.25);opacity:.62;filter:saturate(.75);transition:opacity .15s,filter .15s,transform .15s}
+.langsw button:hover svg{opacity:.9;filter:none}
+.langsw button:hover:not([aria-checked=true]){background:var(--bg-row-hover)}
+.langsw button[aria-checked=true]{background:var(--seg-thumb);box-shadow:var(--seg-thumb-sh);cursor:default}
+.langsw button[aria-checked=true] svg{opacity:1;filter:none}
+.langsw button:focus-visible{box-shadow:var(--focus);position:relative}
+.langsw button:active:not([aria-checked=true]) svg{transform:scale(.94)}
 .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;background:var(--tx3)}
 .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.err{background:var(--err)}
 .dot.unk{background:transparent;border:2px solid var(--unk)}

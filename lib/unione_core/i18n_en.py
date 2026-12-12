@@ -328,6 +328,7 @@ EN_CATALOG: dict[str, str] = {
     '动作须是 start/stop/restart/install/uninstall/reinstall': 'action must be start/stop/restart/install/uninstall/reinstall',
     '未能确定实际响应模型': 'Could not determine which model actually responded',
     'limit 必须是 1~500 的整数': 'limit must be an integer from 1 to 500',
+    '界面语言必须是 "zh"、"en" 或 null': 'The UI language must be "zh", "en" or null',
     '至少提供 port 或 autostart': 'Provide at least port or autostart',
     'autostart 必须是布尔值': 'autostart must be a boolean',
     'name 须是 gateway、db、litellm 或 unione-proxy': 'name must be gateway, db, litellm or unione-proxy',

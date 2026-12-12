@@ -194,6 +194,7 @@ def default_config() -> dict:
             "bind": "127.0.0.1",
             "autostart": True,
             "image_digest": "sha256:pending",
+            "ui_lang": None,  # 界面语言：None 跟随系统，"zh" / "en" 为用户在设置页手动选择
         },
         "policy": {"mode": "sequential"},
         "providers": [],
@@ -271,7 +272,7 @@ def validate_config(value: object, secrets_value: dict | None = None) -> None:
     settings = value.get("settings")
     if not isinstance(settings, dict):
         raise ValidationError("config.settings must be an object")
-    _reject_unknown(settings, {"port", "control_port", "bind", "autostart", "image_digest"}, "config.settings")
+    _reject_unknown(settings, {"port", "control_port", "bind", "autostart", "image_digest", "ui_lang"}, "config.settings")
     port = settings.get("port")
     control_port = settings.get("control_port")
     if type(port) is not int or not 1024 <= port <= 65535:
@@ -286,6 +287,8 @@ def validate_config(value: object, secrets_value: dict | None = None) -> None:
         raise ValidationError("settings.autostart must be a boolean")
     if not isinstance(settings.get("image_digest"), str) or not settings["image_digest"].startswith("sha256:"):
         raise ValidationError("settings.image_digest must start with sha256:")
+    if settings.get("ui_lang") not in (None, "zh", "en"):
+        raise ValidationError("settings.ui_lang must be null, \"zh\" or \"en\"")
 
     policy = value.get("policy")
     if not isinstance(policy, dict):

@@ -175,11 +175,19 @@ def create_app(home: str | os.PathLike[str] | None = None, port: int | None = No
 
     # ---- 入口页与静态资源 ------------------------------------------
     @app.get("/ui")
-    def ui_index():
+    def ui_index(request: Request):
         """ GET /ui：返回设置页入口。``?t=`` 换 Cookie 的 302 由中间件完成；这里已通过 Cookie 校验。"""
         index = WEB_DIR / "index.html"
         if index.is_file():
-            return FileResponse(index)
+            # 把已保存的界面语言写进入口页 <meta name="unione-ui-lang">，页面脚本据此同步决定语言（无需先发请求）
+            try:
+                saved = request.app.state.ctx.config()["settings"].get("ui_lang")
+            except Exception:  # noqa: BLE001  读配置失败不影响入口页，回退按浏览器语言
+                saved = None
+            html = index.read_text(encoding="utf-8")
+            if saved in ("zh", "en"):
+                html = html.replace('<meta name="unione-ui-lang" content="">', f'<meta name="unione-ui-lang" content="{saved}">', 1)
+            return HTMLResponse(html)   # Cache-Control: no-store 由中间件统一加
         return HTMLResponse(placeholder())
 
     @app.get("/ui/{asset:path}")

@@ -24,6 +24,7 @@ struct OverviewInfo {
     var scanRunning = false       // app.scan_running：扫描任务进行中
     var modelsDegraded = false    // 任一服务 available_count < enabled_count（有已启用模型不可用）
     var syncPending = false       // app.sync.state 不是 synced（配置尚未同步到网关）
+    var uiLang: String? = nil     // app.ui_lang：设置页选定的界面语言 zh / en；nil = 跟随系统（旧控制服务也为 nil）
 }
 
 /// 轻量同步/异步客户端。会话 Cookie 保存在专用 URLSession 的 cookie 存储里。
@@ -95,7 +96,8 @@ final class CtlClient {
                               events: events,
                               scanRunning: app["scan_running"] as? Bool ?? false,
                               modelsDegraded: degraded,
-                              syncPending: syncState != nil && syncState != "synced"))
+                              syncPending: syncState != nil && syncState != "synced",
+                              uiLang: ["zh", "en"].contains(app["ui_lang"] as? String ?? "") ? app["ui_lang"] as? String : nil))
         }
     }
 
