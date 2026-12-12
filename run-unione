@@ -77,32 +77,126 @@ UNIONE_BIN="$PROJECT_ROOT/bin/unione"
 DIST_APP="$PROJECT_ROOT/$BUILD_OUTPUT_DIR/UniOne.app"
 APP_EXE="$DIST_APP/Contents/MacOS/UniOne"
 
+# ---- 进度输出（依次打印正在做的每一步） ----
+STEP_N=0; STEP_TOTAL=0
+step() { STEP_N=$((STEP_N + 1)); printf '\n[%d/%d] %s\n' "$STEP_N" "$STEP_TOTAL" "$1"; }
+info() { printf '      %s\n' "$1"; }
+ok()   { printf '      ✓ %s\n' "$1"; }
+warn() { printf '      ! %s\n' "$1" >&2; }
+
+# 本试用网关的 compose 项目名（取自安装时生成的 gateway/.env），用于列出容器状态。
+compose_project() { sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$DATA_DIR/gateway/.env" 2>/dev/null | tail -n 1; }
+
+# 打印本试用网关各容器的名称与状态（一行一个）。
+show_containers() {
+  local proj; proj="$(compose_project)"
+  [ -n "$proj" ] || return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  local rows; rows="$(docker ps -a --filter "label=com.docker.compose.project=$proj" --format '{{.Names}}|{{.Status}}' 2>/dev/null || true)"
+  if [ -z "$rows" ]; then info "$(T "（没有找到本试用网关的容器）" "(no containers found for this trial gateway)")"; return 0; fi
+  printf '%s\n' "$rows" | while IFS='|' read -r name status; do info "$(printf '%-44s %s' "$name" "$status")"; done
+}
+
+# 在后台执行 unione 子命令，每 5 秒报告一次已用时间与容器状态，结束后原样打印其输出。
+# 参数：$1 子命令（start|stop|restart）；返回值为子命令退出码。
+run_with_progress() {
+  local sub="$1" out rc elapsed=0
+  out="$(mktemp "${TMPDIR:-/tmp}/run-unione.XXXXXX")"
+  "$UNIONE_BIN" "$sub" >"$out" 2>&1 &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 1; elapsed=$((elapsed + 1))
+    if [ $((elapsed % 5)) -eq 0 ]; then
+      info "$(T "仍在进行，已用 ${elapsed} 秒……" "Still working, ${elapsed}s elapsed...")"
+      show_containers
+    fi
+  done
+  wait "$pid"; rc=$?
+  while IFS= read -r line; do [ -n "$line" ] && info "$line"; done <"$out"
+  rm -f "$out"
+  return "$rc"
+}
+
 # 菜单栏应用（dist 版）是否在运行。
 app_running() { pgrep -f "$APP_EXE" >/dev/null 2>&1; }
 
 # 从 dist/ 启动菜单栏应用，传入试用数据目录；未编译或非 macOS 时只提示。
 start_app() {
-  [ "$(uname -s)" = Darwin ] || { echo "$(T "非 macOS，不启动菜单栏应用" "Not macOS; not starting the menu bar app")"; return 0; }
-  [ -x "$APP_EXE" ] || { echo "$(T "菜单栏应用未编译，跳过（./install -b 编译）" "The menu bar app is not built; skipping (build it with ./install -b)")"; return 0; }
-  if app_running; then echo "$(T "菜单栏应用已在运行" "The menu bar app is already running")"; return 0; fi
+  [ "$(uname -s)" = Darwin ] || { info "$(T "非 macOS，不启动菜单栏应用" "Not macOS; not starting the menu bar app")"; return 0; }
+  [ -x "$APP_EXE" ] || { warn "$(T "菜单栏应用未编译，跳过（./install -b 编译）" "The menu bar app is not built; skipping (build it with ./install -b)")"; return 0; }
+  if app_running; then ok "$(T "菜单栏应用已在运行" "The menu bar app is already running")"; return 0; fi
+  info "$(T "启动 ${DIST_APP}" "Launching ${DIST_APP}")"
   open -n -g "$DIST_APP" --args --home "$DATA_DIR"
-  echo "$(T "菜单栏应用已启动（数据目录 ${DATA_DIR}）" "Menu bar app started (data directory ${DATA_DIR})")"
+  ok "$(T "菜单栏应用已启动" "Menu bar app started")"
 }
 
-# 退出 dist 版菜单栏应用（它会一并结束自己看护的控制服务）。
+# 等待菜单栏应用带起的后台（设置页服务）就绪：端口文件出现且能应答 HTTP，最多 30 秒。
+wait_backend() {
+  [ "$(uname -s)" = Darwin ] && [ -x "$APP_EXE" ] || return 0
+  local i port code
+  for i in $(seq 1 30); do
+    port="$(cat "$DATA_DIR/run/ctl.port" 2>/dev/null || true)"
+    if [ -n "$port" ]; then
+      code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${port}/ui" 2>/dev/null || true)"
+      case "$code" in 2*|3*|401|403) ok "$(T "后台已就绪（127.0.0.1:${port}）" "Backend ready (127.0.0.1:${port})")"; return 0 ;; esac
+    fi
+    [ $((i % 5)) -eq 0 ] && info "$(T "等待后台就绪，已用 ${i} 秒……" "Waiting for the backend, ${i}s elapsed...")"
+    sleep 1
+  done
+  warn "$(T "30 秒内后台未就绪；可稍后点菜单栏图标打开设置，或查看 ${DATA_DIR}/logs/" "The backend was not ready within 30s; open settings from the menu bar icon later, or check ${DATA_DIR}/logs/")"
+}
+
+# 退出 dist 版菜单栏应用（它会一并结束自己看护的后台）。
 stop_app() {
   if app_running; then
     pkill -f "$APP_EXE" || true
-    echo "$(T "菜单栏应用已退出" "Menu bar app quit")"
+    for _i in 1 2 3 4 5; do app_running || break; sleep 1; done
+    ok "$(T "菜单栏应用已退出" "Menu bar app quit")"
+  else
+    ok "$(T "菜单栏应用未在运行" "The menu bar app is not running")"
   fi
   return 0
 }
 
+# 结尾汇总：网关地址与下一步提示。
+summary() {
+  local port; port="$(sed -n 's/^LITELLM_PORT=//p' "$DATA_DIR/gateway/.env" 2>/dev/null | tail -n 1)"
+  printf '\n%s\n' "$(T "完成。" "Done.")"
+  info "$(T "网关地址：http://127.0.0.1:${port:-4321}（OpenAI 协议加 /v1）" "Gateway: http://127.0.0.1:${port:-4321} (append /v1 for OpenAI)")"
+  info "$(T "设置：点击菜单栏的 UniOne 图标" "Settings: click the UniOne icon in the menu bar")"
+}
+
+# 各命令的步骤编排。
+do_start() {
+  STEP_TOTAL=4
+  printf '%s\n' "$(T "启动 UniOne 试用版（数据目录 ${DATA_DIR}）" "Starting the UniOne trial (data directory ${DATA_DIR})")"
+  step "$(T "启动网关容器（首次可能需要下载镜像，最长等待 90 秒）" "Starting the gateway containers (the first run may pull images; waits up to 90s)")"
+  run_with_progress start || { warn "$(T "网关启动失败，见上方信息" "The gateway failed to start; see the messages above")"; exit 1; }
+  step "$(T "容器状态" "Container status")"
+  show_containers
+  step "$(T "启动菜单栏应用" "Starting the menu bar app")"
+  start_app
+  step "$(T "等待设置页后台就绪" "Waiting for the settings backend")"
+  wait_backend
+  summary
+}
+
+do_stop() {
+  STEP_TOTAL=2
+  printf '%s\n' "$(T "停止 UniOne 试用版" "Stopping the UniOne trial")"
+  step "$(T "退出菜单栏应用" "Quitting the menu bar app")"
+  stop_app
+  step "$(T "停止网关容器" "Stopping the gateway containers")"
+  run_with_progress stop || { warn "$(T "停止网关时出错，见上方信息" "Stopping the gateway reported an error; see above")"; exit 1; }
+  show_containers
+  printf '\n%s\n' "$(T "已停止。" "Stopped.")"
+}
+
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
-  start)   "$UNIONE_BIN" start && start_app ;;
-  stop)    stop_app; "$UNIONE_BIN" stop ;;
-  restart) stop_app; "$UNIONE_BIN" stop; "$UNIONE_BIN" start && start_app ;;
+  start)   do_start ;;
+  stop)    do_stop ;;
+  restart) do_stop; printf '\n'; STEP_N=0; do_start ;;
   status)  "$UNIONE_BIN" status ;;
   open)
     app_running || die "$(T "菜单栏应用未运行，请先 ./run-unione start" "The menu bar app is not running; run ./run-unione start first")"
