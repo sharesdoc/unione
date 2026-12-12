@@ -188,6 +188,7 @@ def create_app(home: str | os.PathLike[str] | None = None, port: int | None = No
         target = (WEB_DIR / asset).resolve()
         if WEB_DIR.resolve() not in target.parents or not target.is_file():
             raise ApiError(404, "not_found", t("资源不存在"))
-        return FileResponse(target)
+        # 静态资源每次都向服务端确认是否有更新（no-cache + ETag），避免设置窗口沿用旧版本页面脚本。
+        return FileResponse(target, headers={"Cache-Control": "no-cache"})
 
     return app
