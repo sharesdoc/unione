@@ -240,6 +240,14 @@ class BackgroundTasks:
             thread.join(timeout=2.0)
         self._threads = []
 
+    def retest(self, model_ids: list[str]) -> list[str]:
+        """扫描后立即复测这些大模型（后台进行，立即返回）；没有监测器则什么也不做。
+
+        Returns:
+            实际开始探测的大模型 id。
+        """
+        return self.monitor.probe_models(model_ids) if self.monitor is not None and model_ids else []
+
     def _guard(self, label: str, func: Callable[[], object]) -> None:
         """执行一步；异常只记日志，循环不退出。"""
         try:
@@ -302,5 +310,7 @@ class BackgroundTasks:
         self._guard("first scan", run)
         if result.get("ran"):
             self._guard("reconcile after first scan", lambda: self._reconcile(self.home, force=False))
+            if result.get("retest"):   # 首扫后同样立即复测没扫到的旧项
+                self._guard("re-test after first scan", lambda: self.retest(result["retest"]))
         if self.monitor is not None:   # 与健康监测同一开关：测试关掉监测时也不在后台联网检测
             self._guard("protocol detection", self._detect_protocols)

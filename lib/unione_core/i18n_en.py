@@ -4,6 +4,8 @@ Texts missing here fall back to the Chinese source text.
 """
 
 EN_CATALOG: dict[str, str] = {
+    '正在复测本次没扫到的 {count} 个旧大模型': 'Re-testing {count} existing model(s) not found by this scan',
+    '提示：复测未完成：{exc}': 'Note: the re-test did not finish: {exc}',
     '找不到 {script}': 'Cannot find {script}',
     '构建 App 超时': 'Building the app timed out',
     '构建 App 失败：': 'Building the app failed:',

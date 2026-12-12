@@ -780,8 +780,37 @@ def cmd_scan(ctx: Ctx, args: list[str]) -> int:
         _show_paths(ctx, scanner.get_paths_info(ctx.home)["paths"])
     report = scanner.scan(home=ctx.home)
     _scan_summary(ctx, report)
+    _retest(ctx, report.retest)   # 本次没扫到的旧项立即复测（先输出了扫描结果）
     _try_reconcile(ctx)
     return EXIT_OK
+
+
+def _retest(ctx: Ctx, model_ids: list[str]) -> None:
+    """:func:`retest_models` 的挂接点（测试把它换成空操作，避免向用例里的假地址发探测）。"""
+    retest_models(ctx, model_ids)
+
+
+def retest_models(ctx: Ctx, model_ids: list[str]) -> None:
+    """扫描后立即复测本次没扫到的旧大模型（命令行没有常驻监测器，临时起一个只做这件事的）。
+
+    探测结果照常写入 health.json；确定作废的（连续 2 次 401/403、模型不存在）由
+    :mod:`unione_core.autodisable` 自动停用。最多等 90 秒，失败只给一行提示，不影响扫描的退出码。
+
+    Args:
+        ctx: 命令行上下文。
+        model_ids: :attr:`unione_core.scanner.ScanReport.retest`。
+    """
+    if not model_ids:
+        return
+    try:
+        from .monitor import HealthMonitor
+        monitor = HealthMonitor(ctx.home, reconcile=lambda: None)
+        started = monitor.probe_models(model_ids)
+        if started:
+            ctx.say(t("正在复测本次没扫到的 {count} 个旧大模型", count=len(started)))
+            monitor.wait_idle(90.0)
+    except Exception as exc:  # noqa: BLE001
+        ctx.warn(t("提示：复测未完成：{exc}", exc=_one_line(exc, ctx)))
 
 
 # =========================================================================== config（的挂接点）

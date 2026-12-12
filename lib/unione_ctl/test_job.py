@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from unione_core import health, maxsrc, probe, store
+from unione_core import autodisable, health, maxsrc, probe, store
 from unione_core.redact import redact, summarize_error
 
 from . import ops
@@ -102,7 +102,7 @@ class TestJob:
 
     # ------------------------------------------------------------------ 线程体
     def _targets(self, provider_id: str, model_ids: list[str]) -> tuple[dict | None, dict[str, tuple]]:
-        """读配置与密钥，生成 ``(供应商信息, {模型 id: (协议, 地址, 模型名, 密钥, 最大输出是否为空, 鉴权写法, 上下文是否为空)})``。
+        """读配置与密钥，生成 ``(供应商信息, {模型 id: (协议, 地址, 模型名, 密钥, 最大输出是否为空, 鉴权写法, 上下文是否为空, 供应商名, 鉴权是否已确认)})``。
 
         供应商不存在或没有密钥时对应项缺失（调用方按“鉴权失败”处理）。密钥只存在于返回值的元组里。
         """
@@ -116,7 +116,8 @@ class TestJob:
                     empty = (model.get("params") or {}).get("max_output_tokens") is None
                     ctx_empty = (model.get("params") or {}).get("context_tokens") is None
                     jobs[model["id"]] = (provider["protocol"], provider["base_url"], model["name"], entry["api_key"], empty,
-                                         provider.get("auth_style"), ctx_empty, provider.get("name", ""))
+                                         provider.get("auth_style"), ctx_empty, provider.get("name", ""),
+                                         provider.get("auth_verified", True))
         return provider, jobs
 
     def _run(self, job: str, provider_id: str, model_ids: list[str]) -> None:
@@ -156,6 +157,7 @@ class TestJob:
     def _test_one(self, job: str, model_id: str, target: tuple | None, meta: "_LazyMeta", fills: dict[str, int]) -> None:
         """测一个大模型：探测 -> 写可用状态 -> 通过且最大输出为空时取元数据/校准。从不抛异常。"""
         ok = False
+        cause = None   # 本次失败是否“确定作废”（auth / model_missing）；缺密钥这类本地缺失不算
         try:
             if target is None:   # 供应商或密钥缺失：按鉴权失败记
                 result = probe.ProbeResult(False, "auth", None, 0)
@@ -165,6 +167,7 @@ class TestJob:
                 auth_style = rest[0] if rest else None
                 ctx_empty = bool(rest[1]) if len(rest) > 1 else False
                 vendor = rest[2] if len(rest) > 2 else ""   # 联网查询的厂商提示
+                verified = rest[3] if len(rest) > 3 else True   # 鉴权方式是否已确认
                 with self._slots:
                     sent = health.iso(time.time())
                     try:
@@ -173,9 +176,12 @@ class TestJob:
                     except Exception as exc:  # noqa: BLE001 - 探测函数异常按失败处理
                         LOGGER.warning("test of %s failed unexpectedly: %s", model_id, type(exc).__name__)
                         result = probe.ProbeResult(False, "unknown", None, 0)
+                    if not result.ok:   # 鉴权方式未确认时，401/403 要换另一种鉴权头复测才算认证失败
+                        cause = autodisable.judge(self._prober, (protocol, base_url, name, api_key, auth_style, verified),
+                                                  result, probe.PROBE_TIMEOUT_SECONDS)
                     done = health.iso(time.time())
             ok = bool(result.ok)
-            self._write_health(model_id, result, sent, done)
+            self._write_health(model_id, result, sent, done, cause)
             if ok and target is not None and empty:   # 只在最大输出为空时才校准；上下文只是校准的副产品
                 source = "upstream"   # 记录数值来源（上游元数据/报错、LiteLLM 表、公开资料）
                 value = meta.lookup(protocol, base_url, api_key, name, auth_style)
@@ -220,8 +226,11 @@ class TestJob:
             if entry is not None:
                 entry["ok" if ok else "failed"] += 1   # 大模型保持“测试中”直到整个任务收尾（回填/对账完成）
 
-    def _write_health(self, model_id: str, result: probe.ProbeResult, sent: str, done: str) -> None:
-        """把一次测试结果并入 ``health.json``（模型已被删除则丢弃）。"""
+    def _write_health(self, model_id: str, result: probe.ProbeResult, sent: str, done: str, cause: str | None = None) -> None:
+        """把一次测试结果并入 ``health.json``（模型已被删除则丢弃）。
+
+        ``cause`` 为 :func:`unione_core.autodisable.judge` 的结论；写入后按连续次数决定是否自动停用。
+        """
         if model_id not in {m["id"] for m in store.read(self.home)["models"]}:
             return
         state = health.AVAILABLE if result.ok else health.UNAVAILABLE
@@ -233,9 +242,11 @@ class TestJob:
         names = {p["id"]: p.get("name", "") for p in config["providers"]}
         model = next((m for m in config["models"] if m["id"] == model_id), None)
         label = (names.get(model["provider_id"], ""), model["name"]) if model else None
-        health.update(lambda doc: health.observe(doc, model_id, state, observed_at=done, source="test",
-                                                 reason_kind=kind, probe_at=sent, now=stamp,
-                                                 detail=detail, label=label), self.home)
+        doc = health.update(lambda doc: health.observe(doc, model_id, state, observed_at=done, source="test",
+                                                       reason_kind=kind, probe_at=sent, now=stamp,
+                                                       detail=detail, label=label, dead=cause), self.home)
+        if cause:
+            autodisable.check(self.home, model_id, doc["models"].get(model_id))
 
     def _write_fills(self, fills: dict[str, int], contexts: dict[str, int] | None = None,
                      sources: dict[str, str] | None = None) -> int:

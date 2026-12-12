@@ -111,7 +111,8 @@ def create_app(home: str | os.PathLike[str] | None = None, port: int | None = No
     app = FastAPI(title="UniOne 控制服务", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.ctx = ctx
     app.state.tasks = tasks
-    app.state.scan_job = ScanJob(root, on_saved=ctx.syncer.trigger)   #
+    # 扫描后把没扫到的旧大模型交给健康监测器立即复测
+    app.state.scan_job = ScanJob(root, on_saved=ctx.syncer.trigger, on_retest=tasks.retest if tasks is not None else None)   #
     app.state.test_job = TestJob(root, on_saved=ctx.syncer.trigger)   #
     app.state.measure_job = MeasureJob(root, on_saved=ctx.syncer.trigger)   #
     for module in (routes_service, routes_models, routes_routes):

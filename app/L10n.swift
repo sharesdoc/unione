@@ -48,6 +48,8 @@ enum L10n {
         "ctxExceeded": ("上下文超限：%@，请更换大模型", "Context limit exceeded: %@. Please switch to another model."),
         "muOne": ("%@ / %@ 不可用", "%@ / %@ is unavailable"),
         "muMany": ("%@ / %@ 不可用", "%@ / %@ are unavailable"),
+        "adAuth": ("%@ 已自动停用：密钥已失效", "%@ was automatically disabled: the key is no longer valid"),
+        "adModel": ("%@ / %@ 已自动停用：模型不存在", "%@ / %@ was automatically disabled: the model does not exist"),
         // 设置窗口
         "waitStarting": ("UniOne 正在启动，请稍候…", "UniOne is starting. Please wait…"),
         "waitLong": ("UniOne 还没有启动起来，正在继续尝试。也可以右键点击菜单栏图标，选择“重新启动 UniOne”。",

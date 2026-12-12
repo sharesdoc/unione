@@ -143,6 +143,9 @@ class ScanReport:
     # 一行总结用的统计（扫描目录数、配置文件数、发现的供应商数、大模型数）
     stats: dict = field(default_factory=lambda: {"dirs": 0, "files": 0, "providers": 0, "models": 0})
     backup_id: str | None = None
+    # 合并后需要立即复测的“旧项”大模型 id（本次没被扫到的旧供应商名下已启用模型，以及本次扫到的供应商名下
+    # 已启用但本次文件里没出现的模型）。只给调用方触发探测用，不进 to_dict（不落盘、不对外）。
+    retest: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         """返回可 JSON 化、可写入 scan.last_report 的字典（不含 backup_id）。"""
@@ -481,6 +484,11 @@ def merge(config: dict, secrets: dict, parsed: list[ParsedFile], report: ScanRep
     # 取消“确认”，新发现的大模型直接按原确认时的默认归属入路由
     #（加入 unione，并按 tier_hints 加入档位服务）；已存在的大模型归属已定，不再动。
     default_assign(config, list(added_m))
+    # 本次没被扫到的旧项要立即复测。新增的项不算旧项；已停用的供应商/大模型不测。
+    report.retest = [m["id"] for m in model_list
+                     if m["id"] not in added_m and m["id"] not in touched_m and m.get("enabled")
+                     and m["provider_id"] in orig_provider
+                     and next(p for p in providers if p["id"] == m["provider_id"]).get("enabled")]
     report.pending = {"providers": 0, "models": 0}  # 字段仅为兼容保留，恒为 0
     return config, secrets, report
 
@@ -841,7 +849,8 @@ def first_scan(home: str | os.PathLike[str] | None = None) -> dict:
     本函数不抛 ScanError/存储错误，以免拖垮安装步骤与控制服务启动。
 
     Returns:
-        ``{"ran": False}`` 已做过；否则 ``{"ran": True, "report": dict|None, "error": 错误码|None}``。
+        ``{"ran": False}`` 已做过；否则 ``{"ran": True, "report": dict|None, "error": 错误码|None}``，
+        成功时另有 ``"retest"``：需要立即复测的旧大模型 id。
     """
     try:
         if store.read(home)["scan"]["first_scan_done"]:
@@ -850,7 +859,7 @@ def first_scan(home: str | os.PathLike[str] | None = None) -> dict:
         return {"ran": False}
     try:
         report = scan(list(DEFAULT_PATHS), home=home, mark_first_done=True, remember_paths=False)
-        return {"ran": True, "report": report.to_dict(), "error": None}
+        return {"ran": True, "report": report.to_dict(), "error": None, "retest": list(report.retest)}
     except ScanError as exc:
         error = exc.code
     except store.StorageError:

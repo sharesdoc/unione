@@ -308,7 +308,8 @@ def validate_config(value: object, secrets_value: dict | None = None) -> None:
     for provider in providers:
         if not isinstance(provider, dict):
             raise ValidationError("provider entries must be objects")
-        _reject_unknown(provider, {"id", "name", "base_url", "secret_ref", "protocol", "enabled", "review", "source_files", "created_at", "updated_at", "protocols", "auth_style", "auth_verified"}, "config provider")
+        _reject_unknown(provider, {"id", "name", "base_url", "secret_ref", "protocol", "enabled", "review", "source_files", "created_at", "updated_at", "protocols", "auth_style", "auth_verified", "auto_disabled", "manual_enabled_at"}, "config provider")
+        _validate_auto_fields(provider, "provider")   # 可选字段
         # （可选字段）：auth_style 鉴权写法；auth_verified 是否已被检测确认（迁移/扫描的默认值为未确认）
         if "auth_style" in provider and provider["auth_style"] not in AUTH_STYLES:
             raise ValidationError("provider.auth_style must be x-api-key or bearer")
@@ -360,7 +361,8 @@ def validate_config(value: object, secrets_value: dict | None = None) -> None:
     for model in models:
         if not isinstance(model, dict):
             raise ValidationError("model entries must be objects")
-        _reject_unknown(model, {"id", "provider_id", "name", "params", "enabled", "review", "tier_hints", "protocols"}, "config model")
+        _reject_unknown(model, {"id", "provider_id", "name", "params", "enabled", "review", "tier_hints", "protocols", "auto_disabled", "manual_enabled_at"}, "config model")
+        _validate_auto_fields(model, "model")   # 可选字段
         if "protocols" in model:   # 模型级协议（可选；缺省按供应商级推断）
             validate_protocols(model["protocols"])
         model_id, provider_id, name = model.get("id"), model.get("provider_id"), model.get("name")
@@ -468,6 +470,27 @@ def anchored_name(config: dict, base_url: str) -> str | None:
     except ValidationError:
         return None
     return (config.get("scan") or {}).get("name_anchors", {}).get(key)
+
+
+AUTO_DISABLE_REASONS = ("auth", "model_missing")   # 自动停用原因：密钥已失效 / 模型不存在
+
+
+def _validate_auto_fields(item: dict, label: str) -> None:
+    """校验供应商/大模型上的两个可选字段（缺省合法，旧数据没有）。
+
+    ``auto_disabled`` = ``{reason: auth|model_missing, at: UTC 时间}``，表示该项被健康探测自动停用；
+    ``manual_enabled_at`` = 用户最近一次手动重新启用的 UTC 时间（24 小时内不再自动停用）。
+
+    Raises:
+        ValidationError: 字段类型或取值非法。
+    """
+    if "auto_disabled" in item:
+        value = item["auto_disabled"]
+        if (not isinstance(value, dict) or set(value) != {"reason", "at"} or value["reason"] not in AUTO_DISABLE_REASONS
+                or not _is_timestamp(value["at"])):
+            raise ValidationError(f"{label}.auto_disabled must be {{reason: auth|model_missing, at: UTC timestamp}}")
+    if "manual_enabled_at" in item and not _is_timestamp(item["manual_enabled_at"]):
+        raise ValidationError(f"{label}.manual_enabled_at must be a UTC ISO-8601 timestamp")
 
 
 def _is_timestamp(value: object) -> bool:

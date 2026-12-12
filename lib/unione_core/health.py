@@ -315,7 +315,7 @@ def streak_of(entry: object) -> int:
 def observe(doc: dict, model_id: str, state: str, *, observed_at: str, source: str,
             reason_kind: str | None = None, reason: str | None = None,
             probe_at: str | None = None, now: str | None = None,
-            detail: str | None = None, label: tuple[str, str] | None = None) -> bool:
+            detail: str | None = None, label: tuple[str, str] | None = None, dead: str | None = None) -> bool:
     """Merge one observation of one model into ``doc`` (call it inside an :func:`update` mutator).
 
     Merge rule (invariant 2/3): the newer ``observed_at`` wins. An observation
@@ -341,6 +341,10 @@ def observe(doc: dict, model_id: str, state: str, *, observed_at: str, source: s
             已被调用方遮过密钥，这里再按通用令牌形态遮一次并截到 200 字，保证任何入口都不会把令牌写进文件。
         label: ``(供应商名, 大模型名)``；给了才会在“可用/未知/新条目 -> 不可用”时追加一条事件
             （最多保留 :data:`MAX_EVENTS` 条）；已经不可用时再次失败不追加。
+        dead: 本次失败被判定为“确定作废”的原因（``auth`` / ``model_missing``），仅 ``unavailable`` 时有意义。
+            条目里的 ``dead_kind`` / ``dead_count`` 记录“连续多少次同一作废原因”：本次原因与上次相同则 +1，
+            不同则从 1 起；没给 ``dead``（暂时性失败、成功、未检测）一律清除，唯一例外是请求日志来源
+            （``source=request``）且仍为不可用——它不参与计数，保持原值。
 
     Returns:
         ``True`` if the observation was applied, ``False`` if it was discarded as older.
@@ -382,7 +386,15 @@ def observe(doc: dict, model_id: str, state: str, *, observed_at: str, source: s
         streak = streak_of(entry)
         if source == "probe":
             streak += 1
+    # 连续同一作废原因的计数（停用规则见 autodisable 模块）
+    dead_fields: dict = {}
+    if state == UNAVAILABLE and dead:
+        before = entry.get("dead_count") if entry and entry.get("dead_kind") == dead else 0
+        dead_fields = {"dead_kind": dead, "dead_count": (before if type(before) is int and before > 0 else 0) + 1}
+    elif state == UNAVAILABLE and same and source == "request" and entry.get("dead_kind"):
+        dead_fields = {"dead_kind": entry["dead_kind"], "dead_count": entry.get("dead_count", 1)}
     models[model_id] = {
+        **dead_fields,
         "state": state,
         "reason_kind": reason_kind,
         "reason": reason,
@@ -411,7 +423,7 @@ def _clean_detail(detail: object) -> str:
 
 
 def _append_event(doc: dict, model_id: str, label: tuple[str, str], detail: str, reason: str | None,
-                  now: str | None) -> None:
+                  now: str | None, kind: str | None = None) -> None:
     """追加一条“变为不可用”事件并裁到最近 :data:`MAX_EVENTS` 条。
 
     ``id`` 单调递增：取 ``event_seq + 1`` 与当前毫秒时钟的较大者，所以文件被重建后新 id 也不会与旧 id 重复。
@@ -420,9 +432,17 @@ def _append_event(doc: dict, model_id: str, label: tuple[str, str], detail: str,
     seq = max(int(doc.get("event_seq") or 0) + 1, int((time.time() if wall is None else wall) * 1000))
     doc["event_seq"] = seq
     events = doc.setdefault("events", [])
-    events.append({"id": seq, "ts": now or iso(), "model_id": model_id, "provider": str(label[0]),
-                   "model": str(label[1]), "detail": detail, "reason": reason or ""})
+    item = {"id": seq, "ts": now or iso(), "model_id": model_id, "provider": str(label[0]),
+            "model": str(label[1]), "detail": detail, "reason": reason or ""}
+    if kind:   # 自动停用事件带 kind="auto_disabled"；没有 kind 的是“变为不可用”
+        item["kind"] = kind
+    events.append(item)
     del events[:-MAX_EVENTS]
+
+
+def append_event(doc: dict, model_id: str, label: tuple[str, str], reason: str, kind: str, now: str | None = None) -> None:
+    """给其他模块追加一条带 ``kind`` 的事件（如 ``auto_disabled``）。"""
+    _append_event(doc, model_id, label, "", reason, now, kind)
 
 
 def known_secrets(home: str | os.PathLike[str] | None = None) -> list[str]:

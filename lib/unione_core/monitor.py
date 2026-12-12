@@ -52,7 +52,7 @@ import threading
 import time
 from typing import Callable
 
-from . import health, store
+from . import autodisable, health, store
 from .logtail import LogTail
 from .probe import PROBE_CONCURRENCY, PROBE_TIMEOUT_SECONDS, ProbeResult, call_prober, probe
 from .redact import redact, summarize_error
@@ -261,8 +261,8 @@ class HealthMonitor:
 
         Probe jobs cover every model of an *enabled* provider, confirmed or still pending
         (the scan creates pending ones and they are probed too). ``jobs`` maps
-        ``model_id -> (protocol, base_url, model_name, api_key, auth_style)`` with the base address as saved
-        (auth_style 探测与网关用同一种鉴权头).
+        ``model_id -> (protocol, base_url, model_name, api_key, auth_style, auth_verified)`` with the base address as saved
+        (auth_style: 探测与网关用同一种鉴权头；auth_verified: 鉴权方式未确认时，401/403 要换另一种鉴权头复测才算认证失败).
         """
         config, secret_doc = store._read_pair(self.home)
         providers = {item["id"]: item for item in config.get("providers", [])}
@@ -272,7 +272,8 @@ class HealthMonitor:
             provider = providers.get(model["provider_id"])
             if provider and provider.get("enabled") and provider["id"] in keys:
                 jobs[model["id"]] = (provider["protocol"], provider["base_url"], model["name"],
-                                     keys[provider["id"]]["api_key"], provider.get("auth_style"))
+                                     keys[provider["id"]]["api_key"], provider.get("auth_style"),
+                                     provider.get("auth_verified", True))
         return {model["id"] for model in config.get("models", [])}, jobs
 
     def _labels(self) -> dict[str, tuple[str, str]]:
@@ -431,9 +432,11 @@ class HealthMonitor:
                 except Exception as exc:  # noqa: BLE001 - a broken prober counts as a failed probe
                     LOGGER.warning("probe of %s failed unexpectedly: %s", model_id, type(exc).__name__)
                     result = ProbeResult(False, "unknown", None, 0)
+                # 判定是否“确定作废”（401/403 -> auth，404 模型不存在 -> model_missing）
+                cause = autodisable.judge(self._prober, job, result, self._probe_timeout) if not result.ok else None
                 done = health.iso(self._clock())
             if not self._stop.is_set():
-                self._write_probe(model_id, result, sent, done)
+                self._write_probe(model_id, result, sent, done, cause)
         except Exception as exc:  # noqa: BLE001
             LOGGER.warning("cannot record the probe of %s: %s", model_id, redact(exc))
         finally:
@@ -446,8 +449,12 @@ class HealthMonitor:
             with self._state_lock:  # released last, so wait_idle() sees every write of this probe
                 self._inflight.discard(model_id)
 
-    def _write_probe(self, model_id: str, result: ProbeResult, sent: str, done: str) -> None:
-        """Merge one probe result (config re-checked: a deleted model's result is dropped)."""
+    def _write_probe(self, model_id: str, result: ProbeResult, sent: str, done: str, cause: str | None = None) -> None:
+        """Merge one probe result (config re-checked: a deleted model's result is dropped).
+
+        ``cause`` 是 :func:`unione_core.autodisable.judge` 的结论；写入后由 :func:`unione_core.autodisable.check`
+        按连续次数决定是否自动停用。
+        """
         if model_id not in self._targets()[0]:
             return
         state = health.AVAILABLE if result.ok else health.UNAVAILABLE
@@ -456,9 +463,13 @@ class HealthMonitor:
         # 探测的报错摘要按全部已知密钥再遮一次后入库，并带上事件用的名字。
         detail = summarize_error(result.detail, health.known_secrets(self.home)) if not result.ok else ""
         label = self._labels().get(model_id)
-        self._note(health.update(lambda doc: health.observe(
+        doc = health.update(lambda doc: health.observe(
             doc, model_id, state, observed_at=done, source="probe", reason_kind=kind,
-            probe_at=sent, now=stamp, detail=detail, label=label), self.home))
+            probe_at=sent, now=stamp, detail=detail, label=label, dead=cause), self.home)
+        self._note(doc)
+        if cause and autodisable.check(self.home, model_id, doc["models"].get(model_id)):
+            with self._state_lock:   # 配置变了（停用）：尽快对账，让网关不再带上它
+                self._dirty, self._last_change = True, self._clock()
 
     # ---- reconcile trigger ----------------------------------------------------
     def _note(self, doc: dict) -> None:

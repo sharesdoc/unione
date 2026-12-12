@@ -306,7 +306,7 @@ def mutate_edit_provider(provider_id: str, body: dict) -> Callable[[dict, dict],
                 if model["provider_id"] == provider_id:
                     model["params"] = _reset_protocol_params(protocol, model["params"])
         if enabled is not None:
-            provider["enabled"] = enabled
+            apply_enabled(provider, enabled)
         #  * 改了名字 -> 最终地址记新名字；同一次编辑还改了地址时，旧地址也记新名字（这个地址上的供应商是用户改过名的）；
         #  * 只改地址、旧地址记过名字 -> 新地址也记当前名字，旧地址的记录保留；
         #  * 只改地址、旧地址没记过（名字是扫描起的） -> 不记，新地址仍按扫描规则起名。
@@ -319,6 +319,23 @@ def mutate_edit_provider(provider_id: str, body: dict) -> Callable[[dict, dict],
         provider["updated_at"] = utc_now()
 
     return mutate
+
+
+def apply_enabled(item: dict, enabled: bool) -> None:
+    """手动改启用状态（供应商/大模型通用）：值有变化时清除 ``auto_disabled``；变为启用时记下 ``manual_enabled_at``。
+
+    用户手动重新启用后，24 小时内不再被自动停用（见 :mod:`unione_core.autodisable`）。
+    值没有变化（如对已自动停用的项再次提交“停用”）时保持原样，原因标记仍在。
+
+    Args:
+        item: 供应商或大模型条目（原地修改）。
+        enabled: 目标启用状态。
+    """
+    if item["enabled"] != enabled:
+        item.pop("auto_disabled", None)
+        if enabled:
+            item["manual_enabled_at"] = utc_now()
+    item["enabled"] = enabled
 
 
 def _drop_model_protocols(config: dict, provider_id: str) -> None:
@@ -452,7 +469,7 @@ def mutate_edit_model(model_id: str, body: dict) -> Callable[[dict, dict], None]
         if patch is not None:
             model["params"] = merge_params(provider["protocol"], model["params"], patch)
         if enabled is not None:
-            model["enabled"] = enabled
+            apply_enabled(model, enabled)
 
     return mutate
 
@@ -576,12 +593,36 @@ def model_unavailable_events(health_doc: dict, within_seconds: float = 300.0, li
     moment = time.time() if now is None else now
     out = []
     for item in health_doc.get("events") or []:
+        if item.get("kind") == "auto_disabled":   # 自动停用事件另走 auto_disabled_events
+            continue
         stamp = health.parse_ts(item.get("ts"))
         if stamp is None or moment - stamp > within_seconds:
             continue
         out.append({"id": f"mu:{item['id']}", "kind": "model_unavailable", "ts": item.get("ts"), "service": "",
                     "provider": str(item.get("provider") or ""), "model": str(item.get("model") or ""),
                     "detail": str(item.get("detail") or ""), "reason": localize(str(item.get("reason") or ""))})
+    return out[-limit:]
+
+
+def auto_disabled_events(health_doc: dict, within_seconds: float = 300.0, limit: int = 20,
+                         now: float | None = None) -> list[dict]:
+    """概览 ``events`` 里的 ``auto_disabled`` 事件（旧到新）。
+
+    来源是 ``health.json`` 的 ``events`` 中 ``kind == "auto_disabled"`` 的条目；只返回最近 ``within_seconds`` 秒内的。
+
+    Returns:
+        ``[{"id": "ad:<单调号>", "kind": "auto_disabled", "ts", "service": "", "provider", "model", "reason"}]``；
+        ``reason`` 为 ``auth``（密钥已失效，``model`` 为空串）或 ``model_missing``（模型不存在）；不含报错原文。
+    """
+    moment = time.time() if now is None else now
+    out = []
+    for item in health_doc.get("events") or []:
+        stamp = health.parse_ts(item.get("ts"))
+        if item.get("kind") != "auto_disabled" or stamp is None or moment - stamp > within_seconds:
+            continue
+        out.append({"id": f"ad:{item['id']}", "kind": "auto_disabled", "ts": item.get("ts"), "service": "",
+                    "provider": str(item.get("provider") or ""), "model": str(item.get("model") or ""),
+                    "reason": str(item.get("reason") or "")})
     return out[-limit:]
 
 
@@ -761,6 +802,12 @@ def model_protocols(provider: dict, model: dict) -> tuple[dict, str]:
     return provider_protocols(provider), "provider"
 
 
+def _auto_view(item: dict) -> dict:
+    """供应商/大模型对象的可选字段 ``auto_disabled``（``{reason, at}``）；没有自动停用记录时不输出该键。"""
+    value = item.get("auto_disabled")
+    return {"auto_disabled": {"reason": value["reason"], "at": value["at"]}} if isinstance(value, dict) else {}
+
+
 def model_view(config: dict, health_doc: dict, model: dict, detail: bool = True, sources: dict | None = None) -> dict:
     """大模型对象（ 共用）。
 
@@ -776,7 +823,7 @@ def model_view(config: dict, health_doc: dict, model: dict, detail: bool = True,
             "enabled": model["enabled"], "review": model["review"],
             "tier_hints": list(model.get("tier_hints", [])),
             "services": [s for s in SERVICE_NAMES if model["id"] in config["routes"][s]],
-            "health": health_view(health_doc, model["id"], detail=detail)}
+            "health": health_view(health_doc, model["id"], detail=detail), **_auto_view(model)}
 
 
 def provider_view(config: dict, health_doc: dict, masks: dict[str, str | None], provider: dict,
@@ -791,13 +838,13 @@ def provider_view(config: dict, health_doc: dict, masks: dict[str, str | None], 
                            "max_output_source": maxsrc.source_of(sources or {}, m["id"], m["params"].get("max_output_tokens")),
                            "review": m["review"], "tier_hints": list(m.get("tier_hints", [])),
                            "protocols": protocols, "protocols_source": source,
-                           "health": health_view(health_doc, m["id"])})
+                           "health": health_view(health_doc, m["id"]), **_auto_view(m)})
     masked = masks.get(provider["id"])
     return {"id": provider["id"], "name": provider["name"], "base_url": provider["base_url"],
             "container_url": sync.container_url(provider["base_url"]), "protocol": provider["protocol"],
             "protocols": provider_protocols(provider), "enabled": provider["enabled"], "review": provider["review"],
             "source_files": list(provider.get("source_files", [])), "has_secret": masked is not None,
-            "api_key_masked": masked, "models": models_out}
+            "api_key_masked": masked, "models": models_out, **_auto_view(provider)}
 
 
 def provider_masks(secret_doc: dict) -> dict[str, str | None]:

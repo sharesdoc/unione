@@ -299,6 +299,7 @@ def migrate_config(config: dict) -> None:
     _migrate_protocol(config)
     _migrate_protocols(config)
     _migrate_auth_style(config)
+    _migrate_auto_disabled(config)
     _migrate_scan(config)
     _migrate_snippet(config)
     _migrate_ui_lang(config)
@@ -350,6 +351,29 @@ def _migrate_protocols(config: dict) -> None:
             if (isinstance(item, dict) and "protocols" not in item and isinstance(item.get("protocol"), str)
                     and isinstance(item.get("base_url"), str)):
                 item["protocols"] = models.default_protocols(item["protocol"], item["base_url"])
+
+
+def _migrate_auto_disabled(config: dict) -> None:
+    """供应商/大模型的 ``auto_disabled`` 与 ``manual_enabled_at`` 是可选字段，旧配置没有它们，
+    按“从未自动停用/从未手动启用”读取，不补写；格式不合法的值（手工改坏）就地丢弃，免得整份配置校验失败。
+
+    Args:
+        config: 刚读到的配置（原地修改）。
+    """
+    for key in ("providers", "models"):
+        items = config.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            value = item.get("auto_disabled")
+            if "auto_disabled" in item and not (isinstance(value, dict) and set(value) == {"reason", "at"}
+                                                and value["reason"] in models.AUTO_DISABLE_REASONS
+                                                and models._is_timestamp(value["at"])):
+                del item["auto_disabled"]
+            if "manual_enabled_at" in item and not models._is_timestamp(item["manual_enabled_at"]):
+                del item["manual_enabled_at"]
 
 
 def _migrate_auth_style(config: dict) -> None:

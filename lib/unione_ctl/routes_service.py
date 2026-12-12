@@ -103,7 +103,7 @@ def overview(request: Request, ctx: Context = Depends(get_ctx)) -> dict:
                     "models": sum(1 for m in config["models"] if m["review"] == "pending")},
         # 最近 5 分钟内的“上下文超限”事件，菜单栏据此弹系统通知。
         # 再加上“模型变为不可用”事件（含遮蔽后的供应商报错摘要）。
-        "events": ctx.logs.recent_events() + ops.model_unavailable_events(health_doc),
+        "events": ctx.logs.recent_events() + ops.model_unavailable_events(health_doc) + ops.auto_disabled_events(health_doc),
     }
 
 

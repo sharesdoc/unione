@@ -148,6 +148,11 @@ final class StatusController: NSObject {
         // 节流窗口内到达的事件不丢弃，按供应商排队，窗口一开就合并成一条补发。
         for e in fresh where e.kind == "model_unavailable" { pendingMU[e.provider, default: []].append(e) }
         flushPendingMU()
+        // 自动停用只在停用那一刻产生一次事件，直接通知；文案只含对象与结论。
+        for e in fresh where e.kind == "auto_disabled" {
+            let pname = e.provider.isEmpty ? "UniOne" : e.provider
+            notifier.post(e.reason == "model_missing" ? L10n.f("adModel", pname, e.model) : L10n.f("adAuth", pname))
+        }
         for e in fresh where e.kind == "context_exceeded" {
             let now = Date()
             if let last = lastNotified[e.kind], now.timeIntervalSince(last) < notifyInterval { continue }

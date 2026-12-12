@@ -35,9 +35,18 @@ class ScanJob:
         on_saved: 扫描提交成功后的回调（用来触发网关对账），在任务线程里调用。
     """
 
-    def __init__(self, home: Path, on_saved: Callable[[], object] | None = None) -> None:
+    def __init__(self, home: Path, on_saved: Callable[[], object] | None = None,
+                 on_retest: Callable[[list[str]], object] | None = None) -> None:
+        """
+        Args:
+            home: 数据目录。
+            on_saved: 扫描提交后触发对账的回调。
+            on_retest: 扫描提交后，把“本次没扫到的旧大模型 id”交给它去后台复测
+                （控制服务里是 ``HealthMonitor.probe_models``，立即返回、不等探测结果）。
+        """
         self.home = home
         self.on_saved = on_saved
+        self.on_retest = on_retest
         self._lock = threading.Lock()
         self._job = ""            # 最近一次任务 id（空表示还没跑过）
         self._state = "idle"      # idle | running | done | failed
@@ -97,11 +106,11 @@ class ScanJob:
             self._run_inner(job, expected_revision)
 
     def _run_inner(self, job: str, expected_revision: int | None) -> None:
-        summary, error = None, None
+        summary, error, retest = None, None, []
         try:
             report = scanner.scan(None, home=self.home, expected_revision=expected_revision,
                                   on_event=lambda e: self._push(job, e))
-            summary = dict(report.stats)
+            summary, retest = dict(report.stats), list(report.retest)
         except scanner.ScanError as exc:
             error = {"code": exc.code, "message": redact(str(exc))}
         except store.ConflictError:
@@ -114,6 +123,11 @@ class ScanJob:
                 self.on_saved()
             except Exception as exc:  # noqa: BLE001
                 LOGGER.warning("reconcile after scan failed: %s", redact(exc))
+        if retest and self.on_retest is not None:   # 后台复测，不阻塞扫描结果
+            try:
+                self.on_retest(retest)
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.warning("re-test after scan failed: %s", redact(exc))
         with self._lock:
             if job != self._job:
                 return
